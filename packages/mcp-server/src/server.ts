@@ -58,7 +58,7 @@ export function createServer(deps: ServerDeps): McpServer {
   appRegistry.register(new SafariAdapter());
 
   const server = new McpServer(
-    { name: "mcp-applescript", version: VERSION },
+    { name: "mcp-macos-apps", version: VERSION },
     {
       capabilities: { tools: {} },
       instructions: [

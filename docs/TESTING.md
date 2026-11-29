@@ -24,9 +24,9 @@ and explicit startup failures.
 App operation tests use dry runs or guaranteed pre-execution denials; they do not read
 or write personal app data. They do not inherit the user's configured permissions.
 
-Set `APPLESCRIPT_LOCAL_APP_BINARY` to the built `mcp-app-service` to include its
-synthetic gateway/OAuth lifecycle test. Set `APPLESCRIPT_INSPECTOR_BINARY` and
-`APPLESCRIPT_MCPDO_BINARY` to the installed clients' JavaScript entry points to
+Set `MACOS_APPS_LOCAL_APP_BINARY` to the built `mcp-app-service` to include its
+synthetic gateway/OAuth lifecycle test. Set `MACOS_APPS_INSPECTOR_BINARY` and
+`MACOS_APPS_MCPDO_BINARY` to the installed clients' JavaScript entry points to
 exercise their unmodified OAuth flows. These checks grant no app access and use
 isolated temporary storage, not the user's keychain or client configuration.
 
@@ -36,7 +36,7 @@ token. Rejection is required by our session-only grants, not a compatibility pas
 
 ## Real-app acceptance tests (macOS, opt-in)
 
-Run `APPLESCRIPT_E2E=1 pnpm test:integration` locally, with `CI` unset.
+Run `MACOS_APPS_E2E=1 pnpm test:integration` locally, with `CI` unset.
 
 These tests grant a dedicated profile read access to all supported apps using temporary
 configuration. Finder gets an explicit home-directory allowlist. Tests read real

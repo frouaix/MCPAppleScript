@@ -39,7 +39,7 @@ async function main(): Promise<void> {
   const config = loadConfig();
   const logger = new Logger(config.logging);
   const approvals = new ApprovalQueue();
-  const directory = await mkdtemp(join(tmpdir(), "mcp-applescript-"));
+  const directory = await mkdtemp(join(tmpdir(), "mcp-macos-apps-"));
   const socketPath = join(directory, "backend.sock");
   let service: Awaited<ReturnType<typeof startLocalService>> | undefined;
   let gateway: Awaited<ReturnType<typeof startGatewayProcess>> | undefined;

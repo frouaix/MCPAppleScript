@@ -14,7 +14,7 @@ import { z } from "zod";
 import { homedir } from "node:os";
 import { resolve, join, dirname, basename, relative, isAbsolute, sep } from "node:path";
 import { realpathSync } from "node:fs";
-import { McpAppleScriptError } from "../util/errors.js";
+import { McpMacosAppsError } from "../util/errors.js";
 
 /**
  * Finder adapter. Uses POSIX paths as IDs.
@@ -33,7 +33,7 @@ const finderPropertiesSchema = z
  */
 function normalizePath(raw: string): string {
   if (!raw || (raw.startsWith("~") && raw !== "~" && !raw.startsWith("~/"))) {
-    throw new McpAppleScriptError("INVALID_REQUEST", "Expected a non-empty path or ~/ path.");
+    throw new McpMacosAppsError("INVALID_REQUEST", "Expected a non-empty path or ~/ path.");
   }
   let path = resolve(
     raw === "~" ? homedir() : raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw
@@ -60,7 +60,7 @@ function normalizeActionPaths(parameters: Record<string, unknown>): Record<strin
     const value = parameters[key];
     if (value !== undefined) {
       if (typeof value !== "string") {
-        throw new McpAppleScriptError("INVALID_REQUEST", `${key} must be a path string.`);
+        throw new McpMacosAppsError("INVALID_REQUEST", `${key} must be a path string.`);
       }
       normalized[key] = normalizePath(value);
     }

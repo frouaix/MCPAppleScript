@@ -12,8 +12,8 @@ import { ApprovalQueue } from "../../src/http/approval-queue.js";
 import { startLocalService } from "../../src/http/local-service.js";
 import { Logger } from "../../src/util/logging.js";
 
-const inspector = process.env.APPLESCRIPT_INSPECTOR_BINARY;
-const mcpdo = process.env.APPLESCRIPT_MCPDO_BINARY;
+const inspector = process.env.MACOS_APPS_INSPECTOR_BINARY;
+const mcpdo = process.env.MACOS_APPS_MCPDO_BINARY;
 const exec = promisify(execFile);
 const terminal = `
 import os, pty, signal, sys
@@ -215,7 +215,7 @@ for (const client of [
         .at(-1);
       assert.ok(payload);
       const result = JSON.parse(payload) as { result: { tools: { name: string }[] } };
-      assert.ok(result.result.tools.some((tool) => tool.name === "applescript.ping"));
+      assert.ok(result.result.tools.some((tool) => tool.name === "macos.ping"));
       assert.ok(!result.result.tools.some((tool) => tool.name.startsWith("notes.")));
       assert.equal(approvals.list().length, 0);
     }

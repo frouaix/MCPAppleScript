@@ -1,6 +1,6 @@
 # Architecture
 
-MCP-AppleScript is a local stdio MCP server. A TypeScript process executes parameterized
+MCPmacosApps is a local stdio MCP server. A TypeScript process executes parameterized
 AppleScript through `child_process.execFile("osascript", ["-e", script])` without a shell.
 Calendar and Reminders use EventKit; Contacts uses the Contacts framework; Photos uses PhotoKit. A bundled
 Swift helper provides these APIs and uses AppKit to open the apps.

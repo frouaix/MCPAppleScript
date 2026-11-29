@@ -5,7 +5,7 @@
     <key>CFBundleExecutable</key>
     <string>MCPBridge</string>
     <key>CFBundleIdentifier</key>
-    <string>com.mcp-applescript.calendar-bridge</string>
+    <string>com.mcp-macos-apps.bridge</string>
     <key>CFBundleName</key>
     <string>MCPBridge</string>
     <key>CFBundlePackageType</key>

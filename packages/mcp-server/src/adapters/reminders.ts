@@ -9,7 +9,7 @@ import {
   UnsupportedOperationError,
 } from "./types.js";
 import { z } from "zod";
-import { McpAppleScriptError } from "../util/errors.js";
+import { McpMacosAppsError } from "../util/errors.js";
 
 const remindersPropertiesSchema = z
   .object({
@@ -38,7 +38,7 @@ function validateReminderProperties(
         );
   const result = schema.safeParse(properties);
   if (!result.success) {
-    throw new McpAppleScriptError(
+    throw new McpMacosAppsError(
       "INVALID_REQUEST",
       `Invalid Reminders ${operation}: ${result.error.message}`
     );
@@ -130,7 +130,7 @@ export class RemindersAdapter implements ResourceAdapter {
     }
     if (params.action === "complete") {
       if (typeof params.parameters.reminderId !== "string" || !params.parameters.reminderId) {
-        throw new McpAppleScriptError("INVALID_REQUEST", "reminderId is required.");
+        throw new McpMacosAppsError("INVALID_REQUEST", "reminderId is required.");
       }
       return {
         templateId: "reminders.complete",

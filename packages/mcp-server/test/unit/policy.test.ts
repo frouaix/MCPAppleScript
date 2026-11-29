@@ -50,7 +50,7 @@ describe("PolicyEngine", () => {
       ConfigSchema.parse({ permissions: { default: "readwrite" } }),
       logger
     );
-    for (const toolName of ["app.unknown", "applescript.run_template", "applescript.run_script"]) {
+    for (const toolName of ["app.unknown", "macos.run_template", "macos.run_script"]) {
       assert.throws(() => allowed.assertAllowed({ toolName, app: "notes" }), PolicyDeniedError);
     }
   });

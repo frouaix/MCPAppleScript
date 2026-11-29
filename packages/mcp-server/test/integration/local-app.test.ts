@@ -9,7 +9,7 @@ import { it } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-const binary = process.env.APPLESCRIPT_LOCAL_APP_BINARY;
+const binary = process.env.MACOS_APPS_LOCAL_APP_BINARY;
 
 it(
   "packaged app starts its gateway, requires local approval, and shuts both processes down",
@@ -20,7 +20,7 @@ it(
     const config = join(directory, "config.json");
     await writeFile(config, JSON.stringify({ permissions: { default: "off" } }));
     const child = spawn(binary, [], {
-      env: { ...process.env, APPLESCRIPT_MCP_CONFIG: config },
+      env: { ...process.env, MACOS_APPS_MCP_CONFIG: config },
       stdio: ["pipe", "pipe", "pipe"],
     });
     let stderr = "";
@@ -72,7 +72,7 @@ it(
     const resource = new URL(state.resource);
     assert.equal((await fetch(resource)).status, 401);
     const duplicate = spawn(binary, [], {
-      env: { ...process.env, APPLESCRIPT_MCP_CONFIG: config },
+      env: { ...process.env, MACOS_APPS_MCP_CONFIG: config },
       stdio: ["ignore", "ignore", "pipe"],
     });
     context.after(() => {
@@ -147,7 +147,7 @@ it(
       })
     );
     const { tools } = await client.listTools();
-    assert.ok(tools.some((tool) => tool.name === "applescript.ping"));
+    assert.ok(tools.some((tool) => tool.name === "macos.ping"));
     assert.ok(!tools.some((tool) => tool.name.startsWith("notes.")));
     const revoked = await send({ type: "revoke-all" });
     assert.equal(revoked.ok, true);

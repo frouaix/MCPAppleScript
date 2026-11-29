@@ -9,7 +9,7 @@ import {
   UnsupportedOperationError,
 } from "./types.js";
 import { z } from "zod";
-import { McpAppleScriptError } from "../util/errors.js";
+import { McpMacosAppsError } from "../util/errors.js";
 
 const notesPropertiesSchema = z
   .object({
@@ -34,7 +34,7 @@ function validateNotesProperties(
           );
   const parsed = schema.safeParse(properties);
   if (!parsed.success) {
-    throw new McpAppleScriptError(
+    throw new McpMacosAppsError(
       "INVALID_REQUEST",
       `Invalid Notes ${operation}: ${parsed.error.message}`
     );
@@ -106,7 +106,7 @@ export class NotesAdapter implements ResourceAdapter {
   }
 
   update(params: UpdateParams) {
-    if (!params.id) throw new McpAppleScriptError("INVALID_REQUEST", "Note ID is required.");
+    if (!params.id) throw new McpMacosAppsError("INVALID_REQUEST", "Note ID is required.");
     const properties = validateNotesProperties(params.properties, "update");
     return {
       templateId: "notes.update_note",

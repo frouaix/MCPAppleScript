@@ -11,7 +11,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { AppNameSchema } from "../../src/config/schema.js";
 
-describe("E2E app reads", { skip: process.env.CI || process.env.APPLESCRIPT_E2E !== "1" }, () => {
+describe("E2E app reads", { skip: process.env.CI || process.env.MACOS_APPS_E2E !== "1" }, () => {
   let directory: string;
   let client: Client;
 
@@ -38,7 +38,7 @@ describe("E2E app reads", { skip: process.env.CI || process.env.APPLESCRIPT_E2E 
           "--profile",
           "e2e",
         ],
-        env: { ...process.env, APPLESCRIPT_MCP_CONFIG: configPath },
+        env: { ...process.env, MACOS_APPS_MCP_CONFIG: configPath },
         stderr: "pipe",
       })
     );

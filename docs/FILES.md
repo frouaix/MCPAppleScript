@@ -1,7 +1,7 @@
 # Repository layout (monorepo)
 
 ```
-applescript-mcp/
+macos-apps-mcp/
   README.md
   SCENARIO.md
   CONTRIBUTING.md
@@ -20,7 +20,7 @@ applescript-mcp/
 
   dist/
     bundle.cjs              # esbuild-bundled CJS
-    mcp-applescript           # SEA binary (Mach-O)
+    mcp-macos-apps           # SEA binary (Mach-O)
     MCPBridge.app/            # Native app helper, kept beside SEA binary
     sea-config.json           # Node.js SEA configuration
     sea-prep.blob             # Prepared SEA blob
@@ -51,7 +51,7 @@ applescript-mcp/
 
         tools/                # Tool registration modules
           index.ts
-          system-tools.ts     # applescript.ping, get_permissions
+          system-tools.ts     # macos.ping, get_permissions
           crud-tools.ts       # CRUD tool registrations
 
         adapters/             # per-app resource adapters
@@ -94,7 +94,7 @@ applescript-mcp/
           confirmation.ts     # User confirmation via form elicitation
 
         util/
-          errors.ts           # McpAppleScriptError + typed error codes
+          errors.ts           # McpMacosAppsError + typed error codes
           json.ts             # JSON utilities
           logging.ts          # Logger with field redaction
 

@@ -1,12 +1,12 @@
 {
-  "name": "@mcp-applescript/server",
+  "name": "@mcp-macos-apps/server",
   "version": "0.1.0",
-  "description": "MCP server for AppleScript automation",
+  "description": "MCP server for controlled access to macOS apps",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "mcp-applescript": "./dist/index.js"
+    "mcp-macos-apps": "./dist/index.js"
   },
   "scripts": {
     "build": "tsc && bash native/build-mcp-bridge.sh",

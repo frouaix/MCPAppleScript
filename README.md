@@ -1,4 +1,4 @@
-# MCP-AppleScript
+# MCPmacosApps
 
 A local, **stdio-only** MCP server for controlled automation on macOS.
 
@@ -57,19 +57,19 @@ cd MCPAppleScript
 ```
 
 The installer installs dependencies, builds TypeScript, and creates a configuration at
-`~/.config/applescript-mcp/config.json` if one does not exist. **All access starts off**;
+`~/.config/macos-apps-mcp/config.json` if one does not exist. **All access starts off**;
 edit the permissions ceiling before use. Existing configuration is never overwritten.
 
 For a standalone executable, download a `.dmg` from
 [GitHub Releases](https://github.com/frouaix/MCPAppleScript/releases) and copy
-`mcp-applescript` and `MCPBridge.app` together to a directory in your PATH. Older releases may still implement the
+`mcp-macos-apps` and `MCPBridge.app` together to a directory in your PATH. Older releases may still implement the
 previous permission model; these instructions describe the current source.
 When upgrading, replace both the executable and helper. macOS may request access again.
 
 ## Permissions and named profiles
 
-Configuration is loaded from `~/.config/applescript-mcp/config.json`, or the file named
-by `APPLESCRIPT_MCP_CONFIG`.
+Configuration is loaded from `~/.config/macos-apps-mcp/config.json`, or the file named
+by `MACOS_APPS_MCP_CONFIG`.
 
 | Permission | Access |
 |---|---|
@@ -158,7 +158,7 @@ Configure separate stdio instances for separate trust contexts:
 }
 ```
 
-For the standalone executable, use `"command": "/usr/local/bin/mcp-applescript"`
+For the standalone executable, use `"command": "/usr/local/bin/mcp-macos-apps"`
 and `"args": ["--profile", "research"]`.
 
 **The MCP host must decide which instance a session can use.** Registering both
@@ -203,16 +203,16 @@ an explicit startup error rather than being silently ignored.
 Replace these sections with `permissions` and `profiles`, translating enabled apps
 to short names and choosing `read` or `readwrite` explicitly. Disabled apps become
 `off`. Tool allowlists do not migrate automatically. Remove mode-changing calls
-from clients; use `applescript.get_permissions` to inspect access instead.
-HTTP flags and the `applescript.run_script` / `applescript.run_template` tools have
+from clients; use `macos.get_permissions` to inspect access instead.
+HTTP flags and the `macos.run_script` / `macos.run_template` tools have
 been removed because they do not fit scoped stdio access.
 
 ## Tools
 
 | Tool | Required access |
 |---|---|
-| `applescript.ping` | None; health and supported-app discovery |
-| `applescript.get_permissions` | None; effective grants and selected profile |
+| `macos.ping` | None; health and supported-app discovery |
+| `macos.get_permissions` | None; effective grants and selected profile |
 | `calendar.list_calendars`, `calendar.list_events` | Calendar `read`; calendars and date-filtered schedules |
 | `notes.list_folders`, `notes.list_notes`, `notes.search_notes`, `notes.get_note` | Notes `read`; browse, search titles/body, read content |
 | `reminders.list_due` | Reminders `read`; incomplete reminders due today or tomorrow |
@@ -250,7 +250,7 @@ pnpm test:integration
 pnpm lint
 
 # Real-app reads: opt in locally; may prompt for macOS consent
-APPLESCRIPT_E2E=1 pnpm test:integration
+MACOS_APPS_E2E=1 pnpm test:integration
 
 # Run a selected profile
 node packages/mcp-server/dist/index.js --profile research

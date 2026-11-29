@@ -9,7 +9,7 @@ import {
   UnsupportedOperationError,
 } from "./types.js";
 import { z } from "zod";
-import { McpAppleScriptError } from "../util/errors.js";
+import { McpMacosAppsError } from "../util/errors.js";
 
 const labeledValue = z
   .object({
@@ -31,7 +31,7 @@ const contactsPropertiesSchema = z
 function validateContact(properties: Record<string, unknown>, operation: "create" | "update") {
   const parsed = contactsPropertiesSchema.safeParse(properties);
   if (!parsed.success) {
-    throw new McpAppleScriptError(
+    throw new McpMacosAppsError(
       "INVALID_REQUEST",
       `Invalid Contacts ${operation}: ${parsed.error.message}`
     );
@@ -42,19 +42,19 @@ function validateContact(properties: Record<string, unknown>, operation: "create
       value?.trim()
     )
   ) {
-    throw new McpAppleScriptError(
+    throw new McpMacosAppsError(
       "INVALID_REQUEST",
       "A first name, last name, or organization is required."
     );
   }
   if (operation === "update" && !Object.values(parsed.data).some((value) => value !== undefined)) {
-    throw new McpAppleScriptError("INVALID_REQUEST", "At least one contact property is required.");
+    throw new McpMacosAppsError("INVALID_REQUEST", "At least one contact property is required.");
   }
   return parsed.data;
 }
 
 function requireContactId(id: string): string {
-  if (!id) throw new McpAppleScriptError("INVALID_REQUEST", "Contact ID is required.");
+  if (!id) throw new McpMacosAppsError("INVALID_REQUEST", "Contact ID is required.");
   return id;
 }
 
@@ -99,8 +99,7 @@ export class ContactsAdapter implements ResourceAdapter {
   }
 
   search(params: SearchParams) {
-    if (!params.query)
-      throw new McpAppleScriptError("INVALID_REQUEST", "Search query is required.");
+    if (!params.query) throw new McpMacosAppsError("INVALID_REQUEST", "Search query is required.");
     return {
       templateId: "contacts.search_people",
       parameters: {

@@ -10,7 +10,7 @@
 #   - pnpm
 #   - Xcode command-line tools (codesign)
 #
-# Output: dist/mcp-applescript (signed Mach-O executable)
+# Output: dist/mcp-macos-apps (signed Mach-O executable)
 
 set -euo pipefail
 
@@ -19,7 +19,7 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
 MCP_PKG="$ROOT_DIR/packages/mcp-server"
 
-BINARY_NAME="mcp-applescript"
+BINARY_NAME="mcp-macos-apps"
 SEA_CONFIG="$DIST_DIR/sea-config.json"
 SEA_BLOB="$DIST_DIR/sea-prep.blob"
 BUNDLE_CJS="$DIST_DIR/bundle.cjs"

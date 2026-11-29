@@ -1,4 +1,4 @@
-# MCP-AppleScript — Copilot Instructions
+# MCPmacosApps — Copilot Instructions
 
 ## Build & Test Commands
 
@@ -6,7 +6,7 @@
 pnpm install                    # Install all dependencies
 pnpm build                      # Build TypeScript
 pnpm test:unit                  # TypeScript unit tests
-pnpm test:integration           # Stdio protocol tests; real-app reads require APPLESCRIPT_E2E=1
+pnpm test:integration           # Stdio protocol tests; real-app reads require MACOS_APPS_E2E=1
 pnpm lint                       # ESLint
 pnpm format                     # Prettier
 
@@ -49,7 +49,7 @@ Each has `default` (defaults to `off`) and `apps` keyed by short app names, not 
 - **readwrite**: read plus supported writes/actions; update/delete/send/move/JavaScript require form elicitation
 
 Tools and app enums reflect effective grants; every call is authorized, including dry runs. No MCP tool changes
-permissions or executes arbitrary templates/scripts. `applescript.get_permissions`
+permissions or executes arbitrary templates/scripts. `macos.get_permissions`
 reports the selected profile and effective grants. Missing elicitation support blocks
 consequential writes; declined confirmation never falls back to model-visible tokens.
 
@@ -68,7 +68,7 @@ Error codes: `AUTOMATION_DENIED`, `APP_NOT_RUNNING`, `SCRIPT_ERROR`, `TIMEOUT`, 
 ### TypeScript
 - **Testing**: `node:test` (no external frameworks). Tests use `describe`/`it` with `node:assert/strict`.
 - **Validation**: All tool inputs validated with Zod schemas (max-length constraints enforced).
-- **Errors**: Use `McpAppleScriptError` with typed error codes. Subclasses: `PolicyDeniedError`, `ExecutorError`, `ConfigError`.
+- **Errors**: Use `McpMacosAppsError` with typed error codes. Subclasses: `PolicyDeniedError`, `ExecutorError`, `ConfigError`.
 - **Formatting**: Prettier — double quotes, semicolons, 100 char width, trailing commas `es5`.
 - **Module system**: ESM (`"type": "module"`), `.js` extensions in imports. Target ES2022, `Node16` module resolution.
 - **Strict TS**: `strict`, `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns`, `noUncheckedIndexedAccess`.

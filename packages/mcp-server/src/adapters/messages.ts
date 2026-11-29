@@ -9,7 +9,7 @@ import {
   UnsupportedOperationError,
 } from "./types.js";
 import { z } from "zod";
-import { McpAppleScriptError } from "../util/errors.js";
+import { McpMacosAppsError } from "../util/errors.js";
 
 const sendParameters = z
   .object({
@@ -86,7 +86,7 @@ export class MessagesAdapter implements ResourceAdapter {
     if (params.action === "send") {
       const result = sendParameters.safeParse(params.parameters);
       if (!result.success) {
-        throw new McpAppleScriptError(
+        throw new McpMacosAppsError(
           "INVALID_REQUEST",
           `Invalid Messages send: ${result.error.message}`
         );

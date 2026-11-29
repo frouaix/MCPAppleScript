@@ -8,8 +8,8 @@ See [configuration and profile examples](../README.md#permissions-and-named-prof
 
 | Tool | Required access | Parameters beyond `app` and optional `dryRun` |
 |---|---|---|
-| `applescript.ping` | None | None; no `app` or `dryRun` |
-| `applescript.get_permissions` | None | None; reports `profile` (null if absent) and effective per-app `permissions` |
+| `macos.ping` | None | None; no `app` or `dryRun` |
+| `macos.get_permissions` | None | None; reports `profile` (null if absent) and effective per-app `permissions` |
 | `app.list_containers` | `read` | None |
 | `app.list` | `read` | Optional `containerId`, `limit` (1-200), `offset`; Calendar requires `startDate` and `endDate` |
 | `app.get` | `read` | `id` |
@@ -27,7 +27,7 @@ Actions `send`, `move`, and `do_javascript` additionally require confirmation.
 Only tools usable with the instance's grants are listed. Generic `app` enums contain
 only apps with the required permission; unsupported adapter operations still fail
 explicitly. `app.action` is absent unless an app is readwrite or Music is readable.
-With every app off, only the two `applescript.*` inspection tools remain.
+With every app off, only the two `macos.*` inspection tools remain.
 Authorization is enforced on every invocation, not merely through tool visibility.
 A dry run still requires the same permission and adapter
 validation, but returns the generated script or native execution plan without

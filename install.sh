@@ -1,13 +1,13 @@
 #!/bin/bash
 set -e
 
-# MCP-AppleScript Install Script
+# MCPmacosApps Install Script
 # Builds and installs the MCP server
 
 REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
-CONFIG_DIR="$HOME/.config/applescript-mcp"
+CONFIG_DIR="$HOME/.config/macos-apps-mcp"
 
-echo "🔧 MCP-AppleScript Installer"
+echo "🔧 MCPmacosApps Installer"
 echo "=============================="
 echo ""
 
@@ -72,7 +72,7 @@ echo "To use with Claude Desktop, add to ~/Library/Application Support/Claude/cl
 echo ""
 echo "  {"
 echo "    \"mcpServers\": {"
-echo "      \"applescript\": {"
+echo "      \"macos-apps\": {"
 echo "        \"command\": \"node\","
 echo "        \"args\": [\"$REPO_DIR/packages/mcp-server/dist/index.js\", \"--profile\", \"research\"]"
 echo "      }"

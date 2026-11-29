@@ -1,8 +1,8 @@
 {
-  "name": "mcp-applescript",
+  "name": "mcp-macos-apps",
   "version": "0.1.0",
   "private": true,
-  "description": "MCP server for controlled AppleScript automation on macOS",
+  "description": "MCP server for controlled access to macOS apps",
   "author": "François Rouaix",
   "license": "MIT",
   "repository": {

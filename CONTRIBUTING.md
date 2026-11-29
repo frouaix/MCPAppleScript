@@ -1,4 +1,4 @@
-# Contributing to MCP-AppleScript
+# Contributing to MCPmacosApps
 
 ## Development Setup
 
@@ -34,7 +34,7 @@ pnpm test:unit
 pnpm test:integration
 
 # Opt-in real-app reads (macOS + TCC permissions)
-APPLESCRIPT_E2E=1 pnpm test:integration
+MACOS_APPS_E2E=1 pnpm test:integration
 
 # All tests
 pnpm test

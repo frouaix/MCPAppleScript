@@ -7,14 +7,14 @@
 #   ./scripts/build-dmg.sh              # Then, create the .dmg
 #   ./scripts/build-dmg.sh --version 1.0.0
 #
-# Output: dist/MCP-AppleScript-<version>-<arch>.dmg
+# Output: dist/MCPmacosApps-<version>-<arch>.dmg
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
-BINARY="$DIST_DIR/mcp-applescript"
+BINARY="$DIST_DIR/mcp-macos-apps"
 
 VERSION=""
 while [[ $# -gt 0 ]]; do
@@ -38,7 +38,7 @@ if [[ ! -x "$DIST_DIR/MCPBridge.app/Contents/MacOS/MCPBridge" ]]; then
 fi
 
 ARCH=$(uname -m)
-DMG_NAME="MCP-AppleScript-${VERSION}-${ARCH}.dmg"
+DMG_NAME="MCPmacosApps-${VERSION}-${ARCH}.dmg"
 DMG_PATH="$DIST_DIR/$DMG_NAME"
 STAGING="$DIST_DIR/dmg-staging"
 
@@ -49,12 +49,12 @@ rm -rf "$STAGING" "$DMG_PATH"
 mkdir -p "$STAGING"
 
 # Copy binary
-cp "$BINARY" "$STAGING/mcp-applescript"
+cp "$BINARY" "$STAGING/mcp-macos-apps"
 cp -R "$DIST_DIR/MCPBridge.app" "$STAGING/MCPBridge.app"
 
 # Create a README for the DMG
 cat > "$STAGING/INSTALL.txt" <<'INSTALL_EOF'
-MCP-AppleScript Bridge Server
+MCPmacosApps Bridge Server
 ==============================
 
   ⚠️  WARNING — READ BEFORE USE  ⚠️
@@ -72,12 +72,12 @@ MCP-AppleScript Bridge Server
 
 Installation:
   1. Copy the executable and its native helper to the same directory:
-       sudo cp mcp-applescript /usr/local/bin/
+       sudo cp mcp-macos-apps /usr/local/bin/
        sudo cp -R MCPBridge.app /usr/local/bin/
 
-  2. Create a config file at ~/.config/applescript-mcp/config.json:
-       mkdir -p ~/.config/applescript-mcp
-       cat > ~/.config/applescript-mcp/config.json << 'EOF'
+  2. Create a config file at ~/.config/macos-apps-mcp/config.json:
+       mkdir -p ~/.config/macos-apps-mcp
+       cat > ~/.config/macos-apps-mcp/config.json << 'EOF'
        {
          "permissions": {
            "default": "off",
@@ -94,8 +94,8 @@ Installation:
   3. Add to your MCP client config (e.g., Claude Desktop, VS Code, or another MCP client):
        {
          "mcpServers": {
-           "applescript": {
-             "command": "/usr/local/bin/mcp-applescript",
+           "macos-apps": {
+             "command": "/usr/local/bin/mcp-macos-apps",
              "args": ["--profile", "research"]
            }
          }
@@ -111,7 +111,7 @@ INSTALL_EOF
 # Create .dmg using hdiutil
 echo "==> Packaging with hdiutil"
 hdiutil create \
-  -volname "MCP-AppleScript $VERSION" \
+  -volname "MCPmacosApps $VERSION" \
   -srcfolder "$STAGING" \
   -ov \
   -format UDZO \

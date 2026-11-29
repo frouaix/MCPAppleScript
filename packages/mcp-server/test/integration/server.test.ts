@@ -22,7 +22,7 @@ describe("MCP stdio profile isolation", () => {
       new StdioClientTransport({
         command: process.execPath,
         args: ["--import", "tsx", serverPath, ...(profile ? ["--profile", profile] : [])],
-        env: { ...process.env, APPLESCRIPT_MCP_CONFIG: configPath },
+        env: { ...process.env, MACOS_APPS_MCP_CONFIG: configPath },
         stderr: "pipe",
       })
     );
@@ -77,8 +77,8 @@ describe("MCP stdio profile isolation", () => {
   it("advertises only system tools when all apps are off", async () => {
     const client = await connect("disabled");
     assert.deepEqual((await client.listTools()).tools.map((tool) => tool.name).sort(), [
-      "applescript.get_permissions",
-      "applescript.ping",
+      "macos.get_permissions",
+      "macos.ping",
     ]);
   });
 
@@ -116,7 +116,7 @@ describe("MCP stdio profile isolation", () => {
 
   it("advertises only authorized apps and read tools with task-oriented guidance", async () => {
     const client = await connect("research");
-    assert.equal(client.getServerVersion()?.name, "mcp-applescript");
+    assert.equal(client.getServerVersion()?.name, "mcp-macos-apps");
     const { tools } = await client.listTools();
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
@@ -130,8 +130,8 @@ describe("MCP stdio profile isolation", () => {
         "notes.list_notes",
         "notes.search_notes",
         "notes.get_note",
-        "applescript.get_permissions",
-        "applescript.ping",
+        "macos.get_permissions",
+        "macos.ping",
       ].sort()
     );
     assert.match(client.getInstructions() ?? "", /notes.search_notes/);
@@ -142,7 +142,7 @@ describe("MCP stdio profile isolation", () => {
       enum: ["notes", "music"],
       description: "Authorized local apps: notes, music",
     });
-    const ping = await client.callTool({ name: "applescript.ping", arguments: {} });
+    const ping = await client.callTool({ name: "macos.ping", arguments: {} });
     assert.ok(!ping.isError);
   });
 
@@ -395,7 +395,7 @@ describe("MCP stdio profile isolation", () => {
       [research, "read"],
       [organizer, "readwrite"],
     ] as const) {
-      const result = await client.callTool({ name: "applescript.get_permissions", arguments: {} });
+      const result = await client.callTool({ name: "macos.get_permissions", arguments: {} });
       assert.ok(Array.isArray(result.content));
       const first = result.content[0];
       assert.ok(first && first.type === "text");
@@ -465,7 +465,7 @@ describe("MCP stdio profile isolation", () => {
   it("does not allow forbidden methods even with the maximum grant", async () => {
     const client = await connect();
     const inspection = await client.callTool({
-      name: "applescript.get_permissions",
+      name: "macos.get_permissions",
       arguments: {},
     });
     assert.ok(Array.isArray(inspection.content));
@@ -486,10 +486,10 @@ describe("MCP stdio profile isolation", () => {
       true
     );
     for (const name of [
-      "applescript.set_mode",
-      "applescript.set_permissions",
-      "applescript.run_template",
-      "applescript.run_script",
+      "macos.set_mode",
+      "macos.set_permissions",
+      "macos.run_template",
+      "macos.run_script",
     ]) {
       const result = await client.callTool({ name, arguments: {} });
       assert.equal(result.isError, true, `${name} must not exist`);
@@ -511,7 +511,7 @@ describe("MCP stdio profile isolation", () => {
   it("fails startup explicitly for unknown profiles, HTTP flags, and legacy config", () => {
     for (const args of [["--profile", "missing"], ["--http"], ["--port", "3333"]]) {
       const result = spawnSync(process.execPath, ["--import", "tsx", serverPath, ...args], {
-        env: { ...process.env, APPLESCRIPT_MCP_CONFIG: configPath },
+        env: { ...process.env, MACOS_APPS_MCP_CONFIG: configPath },
         encoding: "utf8",
         timeout: 5000,
       });
@@ -522,7 +522,7 @@ describe("MCP stdio profile isolation", () => {
     const legacyPath = join(directory, "legacy.json");
     writeFileSync(legacyPath, JSON.stringify({ apps: { "com.apple.Notes": { enabled: true } } }));
     const legacy = spawnSync(process.execPath, ["--import", "tsx", serverPath], {
-      env: { ...process.env, APPLESCRIPT_MCP_CONFIG: legacyPath },
+      env: { ...process.env, MACOS_APPS_MCP_CONFIG: legacyPath },
       encoding: "utf8",
       timeout: 5000,
     });
