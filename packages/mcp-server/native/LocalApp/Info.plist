@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>MCPAppleScript</string>
+    <string>MCPmacosApps</string>
     <key>CFBundleIdentifier</key>
-    <string>com.mcp-applescript.local-app</string>
+    <string>com.mcp-macos-apps.local-app</string>
     <key>CFBundleName</key>
-    <string>MCP AppleScript</string>
+    <string>MCPmacosApps</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleVersion</key>

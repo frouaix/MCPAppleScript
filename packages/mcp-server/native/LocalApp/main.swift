@@ -101,6 +101,26 @@ final class Service: ObservableObject {
     private var snapshotPending = false
     private var started = false
 
+    // Clears all of this app's privacy grants, e.g. stale entries from a differently signed build.
+    func resetPermissions() {
+        guard let bundleID = Bundle.main.bundleIdentifier else {
+            status = "Cannot reset permissions: missing bundle identifier."
+            return
+        }
+        let tccutil = Process()
+        tccutil.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        tccutil.arguments = ["reset", "All", bundleID]
+        do {
+            try tccutil.run()
+            tccutil.waitUntilExit()
+            status = tccutil.terminationStatus == 0
+                ? "macOS permissions reset for \(bundleID). Run the probes again."
+                : "tccutil failed (exit \(tccutil.terminationStatus))."
+        } catch {
+            status = "Cannot run tccutil: \(error.localizedDescription)"
+        }
+    }
+
     func start() {
         guard !started else { return }
         started = true
@@ -258,11 +278,12 @@ struct ContentView: View {
     @State private var selected: Pending?
     @State private var selectedWrite: WriteRequest?
     @State private var probeApp = "notes"
+    @State private var confirmReset = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("MCP AppleScript").font(.title)
+                Text("MCPmacosApps").font(.title)
                 Text("Experimental prototype: macOS permission attribution and signing are not verified. Do not use with private data.")
                 Text(service.status)
                 if let snapshot = service.snapshot {
@@ -278,6 +299,15 @@ struct ContentView: View {
                         Button("Run permission probe") {
                             service.send(["id": UUID().uuidString, "type": "probe", "app": probeApp])
                         }
+                        Button("Reset macOS permissions…") { confirmReset = true }
+                            .confirmationDialog(
+                                "Reset macOS permissions?",
+                                isPresented: $confirmReset
+                            ) {
+                                Button("Reset", role: .destructive) { service.resetPermissions() }
+                            } message: {
+                                Text("Removes all of this app's grants (Automation, Calendars, Reminders, Contacts, Photos). macOS will ask again on next use.")
+                            }
                     }
                     HStack {
                         Text("Pending requests").font(.headline)
@@ -364,7 +394,7 @@ struct LocalApp: App {
         }
         .commands {
             CommandGroup(replacing: .appTermination) {
-                Button("Quit MCP AppleScript") {
+                Button("Quit MCPmacosApps") {
                     service.stop()
                     NSApplication.shared.terminate(nil)
                 }

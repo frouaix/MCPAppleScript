@@ -88,7 +88,7 @@ export async function startLocalService(options: {
   app.use(
     mcpAuthMetadataRouter({
       resourceServerUrl: resource,
-      resourceName: "MCP AppleScript",
+      resourceName: "MCPmacosApps",
       scopesSupported: ["mcp:tools"],
       oauthMetadata: {
         issuer: issuer.href,

@@ -4,15 +4,27 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PACKAGE="$ROOT/packages/mcp-server"
 DIST="$ROOT/dist"
-APP="$DIST/MCPAppleScript.app"
+APP="$DIST/MCPmacosApps.app"
 MACOS="$APP/Contents/MacOS"
-SIGNING_IDENTITY="${MCP_APP_SIGNING_IDENTITY:--}"
+if [[ -n "${MCP_APP_SIGNING_IDENTITY:-}" ]]; then
+  SIGNING_IDENTITY="$MCP_APP_SIGNING_IDENTITY"
+else
+  # First valid code-signing identity (by SHA-1 hash); ad-hoc if none.
+  SIGNING_LINE="$(security find-identity -v -p codesigning | awk '/^ *[0-9]+\)/ {print; exit}')"
+  if [[ -n "$SIGNING_LINE" ]]; then
+    SIGNING_IDENTITY="$(awk '{print $2}' <<<"$SIGNING_LINE")"
+    echo "Signing with $(cut -d'"' -f2 <<<"$SIGNING_LINE")"
+  else
+    SIGNING_IDENTITY="-"
+    echo "No valid code-signing identity found; using ad-hoc signing."
+  fi
+fi
 
 mkdir -p "$MACOS"
 cd "$PACKAGE"
 pnpm build
 cp "$PACKAGE/native/LocalApp/Info.plist" "$APP/Contents/Info.plist"
-swiftc -parse-as-library "$PACKAGE/native/LocalApp/main.swift" -o "$MACOS/MCPAppleScript"
+swiftc -parse-as-library "$PACKAGE/native/LocalApp/main.swift" -o "$MACOS/MCPmacosApps"
 ditto "$PACKAGE/dist/MCPBridge.app" "$MACOS/MCPBridge.app"
 
 pnpm exec esbuild src/app-service.ts --bundle --platform=node --target=node20 --format=cjs \
@@ -36,7 +48,7 @@ pnpm exec postject "$MACOS/mcp-app-service" NODE_SEA_BLOB "$DIST/local-app-sea.b
   --macho-segment-name NODE_SEA
 codesign --force --sign "$SIGNING_IDENTITY" "$MACOS/MCPBridge.app"
 codesign --force --sign "$SIGNING_IDENTITY" \
-  --identifier com.mcp-applescript.local-app.service "$MACOS/mcp-app-service"
+  --identifier com.mcp-macos-apps.local-app.service "$MACOS/mcp-app-service"
 codesign --force --sign "$SIGNING_IDENTITY" "$APP"
 codesign --verify --deep --strict "$APP"
 if [[ "$SIGNING_IDENTITY" == "-" ]]; then

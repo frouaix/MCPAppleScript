@@ -23,17 +23,19 @@ The supported stdio server has no HTTP listener, raw-script tool, or arbitrary-t
 An experimental HTTP app can be built with `bash scripts/build-local-app.sh`. It is not
 ready for private data: signing/update continuity and desktop client compatibility are
 not yet verified. Packaged probes attribute Automation, Calendars, Reminders, Contacts,
-and Photos grants to MCPAppleScript. A separate HTTP gateway forwards requests over a private Unix socket;
+and Photos grants to MCPmacosApps. A separate HTTP gateway forwards requests over a private Unix socket;
 the app-owned backend validates grants, handles local approvals, and builds operations. Local
 bearer tokens and client names do not protect against arbitrary processes running as the
 same user.
 To check attribution without reading app content, open the built app and use its
 permission probe; macOS may request broad access. Inspect the sender in Privacy & Security.
+If probes fail with `-1743` after re-signing, use **Reset macOS permissions…**.
 The gateway cannot issue grants or approve writes. This separation is not a macOS sandbox:
 backend bugs and arbitrary same-user processes can still bypass these controls.
-The build defaults to ad-hoc signing. Set `MCP_APP_SIGNING_IDENTITY` to your signing
-identity to sign the app and nested executables consistently; this does not establish
-update continuity or notarize the app.
+The build signs the app and nested executables with the first identity from
+`security find-identity -v -p codesigning`, or ad-hoc if none exists. Set
+`MCP_APP_SIGNING_IDENTITY` to choose another (`-` forces ad-hoc). Signing does not
+notarize the app.
 Synthetic OAuth checks pass with the JavaScript SDK and Inspector CLI 2.13.0.
 mcpdo 2.13.0 is incompatible: its sign-in helper and daemon initialize separate
 MCP sessions with one token, which our session-only grants reject.
