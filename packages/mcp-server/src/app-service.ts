@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { mkdtemp, rmdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "./config/config.js";
 import { ApprovalController } from "./http/approval-controller.js";
@@ -58,6 +58,7 @@ async function main(): Promise<void> {
       logger,
       approvals,
       privateSocket: { path: socketPath, publicPort: 39147 },
+      clientsFile: join(homedir(), "Library/Application Support/MCPmacosApps/oauth-clients.json"),
     });
     gateway = await startGatewayProcess(socketPath, 39147, () => {
       logger.error("HTTP gateway stopped unexpectedly; closing the backend.");

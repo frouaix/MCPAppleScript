@@ -30,9 +30,14 @@ export class ApprovalController {
       awaitingExchange: this.service
         .listPendingExchanges()
         .map((grant) => ({ ...grant, clientName: this.service.clientName(grant.clientId) })),
-      grants: this.service.grants
-        .list()
-        .map((grant) => ({ ...grant, clientName: this.service.clientName(grant.clientId) })),
+      grants: this.service.listApprovals().map((approval) => ({
+        grantId: approval.id,
+        clientId: approval.clientId,
+        resource: this.service.resource.href,
+        permissions: approval.permissions,
+        expiresAt: approval.expiresAt,
+        clientName: this.service.clientName(approval.clientId),
+      })),
     };
   }
 
@@ -49,11 +54,10 @@ export class ApprovalController {
     this.approvals.decide(id, grant);
   }
 
-  revoke(grantId: string): void {
-    if (!this.service.grants.list().some((grant) => grant.grantId === grantId)) {
-      throw new Error("Session grant not found or expired.");
+  revoke(approvalId: string): void {
+    if (!this.service.revokeApproval(approvalId)) {
+      throw new Error("Session approval not found or expired.");
     }
-    this.service.grants.revoke(grantId);
   }
 
   revokePendingExchange(id: string): void {
@@ -69,6 +73,7 @@ export class ApprovalController {
   }
 
   revokeAll(): void {
+    for (const approval of this.service.listApprovals()) this.service.revokeApproval(approval.id);
     for (const grant of this.service.grants.list()) this.service.grants.revoke(grant.grantId);
     for (const grant of this.service.listPendingExchanges()) {
       this.service.revokePendingExchange(grant.id);

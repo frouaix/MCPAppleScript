@@ -4,7 +4,7 @@ import { SessionGrantStore } from "../../src/policy/session-grants.js";
 import { PolicyDeniedError } from "../../src/util/errors.js";
 
 describe("session bearer grants", () => {
-  it("binds a token to one session and resource without sharing its grant", () => {
+  it("binds a token to a bounded set of sessions and one resource", () => {
     const store = new SessionGrantStore(() => 1000);
     const permissions = { notes: "read" as const };
     const first = store.issue({
@@ -29,7 +29,8 @@ describe("session bearer grants", () => {
       () => store.authorize(first.token, "http://127.0.0.1:1234/mcp", "session-two"),
       PolicyDeniedError
     );
-    assert.throws(() => store.bind(first.token, "http://127.0.0.1:1234/mcp", "another"));
+    for (let i = 1; i < 8; i++) store.bind(first.token, "http://127.0.0.1:1234/mcp", `extra-${i}`);
+    assert.throws(() => store.bind(first.token, "http://127.0.0.1:1234/mcp", "one-too-many"));
     assert.throws(() => store.authorize(second.token, "http://127.0.0.1:9999/mcp", "session-two"));
   });
 

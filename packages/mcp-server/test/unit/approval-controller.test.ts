@@ -36,9 +36,9 @@ describe("local approval controller", () => {
         permissions: { notes: "read" },
         expiresAt: Date.now() + 60_000,
       });
-      assert.equal(controller.snapshot().grants.length, 1);
+      assert.equal(service.grants.list().length, 1);
       controller.revokeAll();
-      assert.equal(controller.snapshot().grants.length, 0);
+      assert.equal(service.grants.list().length, 0);
       assert.throws(() => service.grants.inspect(grant.token, service.resource.href));
     } finally {
       await service.close();

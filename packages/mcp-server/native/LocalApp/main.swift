@@ -121,6 +121,30 @@ final class Service: ObservableObject {
         }
     }
 
+    // Service diagnostics go to ~/Library/Logs/MCPmacosApps/service.log (owner-only).
+    private static func serviceLog() -> FileHandle? {
+        let manager = FileManager.default
+        guard let library = manager.urls(for: .libraryDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let directory = library.appendingPathComponent("Logs/MCPmacosApps")
+        let file = directory.appendingPathComponent("service.log")
+        do {
+            try manager.createDirectory(
+                at: directory, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+            if !manager.fileExists(atPath: file.path) {
+                manager.createFile(
+                    atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600])
+            }
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.seekToEnd()
+            return handle
+        } catch {
+            return nil
+        }
+    }
+
     func start() {
         guard !started else { return }
         started = true
@@ -129,7 +153,7 @@ final class Service: ObservableObject {
         process.executableURL = executable
         process.standardInput = input
         process.standardOutput = output
-        process.standardError = FileHandle.standardError
+        process.standardError = Self.serviceLog() ?? FileHandle.standardError
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             Task { @MainActor in

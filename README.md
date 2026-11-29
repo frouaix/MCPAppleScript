@@ -20,10 +20,12 @@ The server validates requests, enforces immutable per-app permissions, maps oper
 through app adapters, and executes parameterized AppleScript or a Swift native helper.
 The supported stdio server has no HTTP listener, raw-script tool, or arbitrary-template tool.
 
-An experimental HTTP app can be built with `bash scripts/build-local-app.sh`. It is not
-ready for private data: signing/update continuity and desktop client compatibility are
-not yet verified. Packaged probes attribute Automation, Calendars, Reminders, Contacts,
-and Photos grants to MCPmacosApps. A separate HTTP gateway forwards requests over a private Unix socket;
+An experimental HTTP app can be built with `bash scripts/build-local-app.sh`. GitHub Copilot
+OAuth sign-in and Notes container reads are verified; write confirmation and revocation
+still need end-to-end verification before use with private data. Packaged probes
+attribute Automation, Calendars, Reminders, Contacts, and Photos grants to MCPmacosApps,
+and grants persist across rebuilds signed with the same Apple Development identity
+(ad-hoc builds lose them). A separate HTTP gateway forwards requests over a private Unix socket;
 the app-owned backend validates grants, handles local approvals, and builds operations. Local
 bearer tokens and client names do not protect against arbitrary processes running as the
 same user.
@@ -36,10 +38,14 @@ The build signs the app and nested executables with the first identity from
 `security find-identity -v -p codesigning`, or ad-hoc if none exists. Set
 `MCP_APP_SIGNING_IDENTITY` to choose another (`-` forces ad-hoc). Signing does not
 notarize the app.
-Synthetic OAuth checks pass with the JavaScript SDK and Inspector CLI 2.13.0.
-mcpdo 2.13.0 is incompatible: its sign-in helper and daemon initialize separate
-MCP sessions with one token, which our session-only grants reject.
-Desktop client support remains unverified.
+Approvals last up to 24 hours, with refresh tokens issuing one-hour access tokens.
+Each access token supports up to 8 concurrent MCP sessions; closing one does not revoke
+the approval. Refresh tokens are not rotated because clients share them across processes.
+Client registrations persist, but approvals and tokens do not survive an app restart:
+sign in again afterward. If Copilot stays on **Authenticating…** despite working tools,
+restart Copilot. Service logs are in `~/Library/Logs/MCPmacosApps/service.log`.
+Synthetic OAuth checks also pass with the JavaScript SDK and Inspector CLI 2.13.0;
+mcpdo compatibility has not been rechecked with multi-session grants.
 
 Adapters exist for Notes, Calendar, Reminders, Mail, Contacts, Messages, Photos, Music,
 Finder, and Safari. Support varies by app; not every app implements every CRUD operation.

@@ -121,12 +121,7 @@ export class McpHttpHandler {
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: () => sessionId });
       const session: Session = { transport, grantId, requestSignals: new Map() };
       this.sessions.set(sessionId, session);
-      transport.onclose = () => {
-        if (session.timer) clearTimeout(session.timer);
-        this.sessions.delete(sessionId);
-        this.confirmations.cancelGrant(grantId);
-        this.grants.revoke(grantId);
-      };
+      transport.onclose = () => this.endSession(sessionId, session);
       this.scheduleExpiry(sessionId, session, expiresAt);
       try {
         const server = createServer({
@@ -197,13 +192,20 @@ export class McpHttpHandler {
 
   private closeSession(sessionId: string, session: Session): Promise<void> {
     if (!session.closing) {
-      session.closing = session.transport.close().finally(() => {
-        if (session.timer) clearTimeout(session.timer);
-        this.sessions.delete(sessionId);
-        this.grants.revoke(session.grantId);
-      });
+      session.closing = session.transport
+        .close()
+        .finally(() => this.endSession(sessionId, session));
     }
     return session.closing;
+  }
+
+  // The grant may still serve other sessions, so ending one session only unbinds it.
+  private endSession(sessionId: string, session: Session): void {
+    if (session.timer) clearTimeout(session.timer);
+    this.sessions.delete(sessionId);
+    for (const controller of session.requestSignals.values()) controller.abort();
+    session.requestSignals.clear();
+    this.grants.unbind(session.grantId, sessionId);
   }
 
   private scheduleExpiry(sessionId: string, session: Session, expiresAt: number): void {

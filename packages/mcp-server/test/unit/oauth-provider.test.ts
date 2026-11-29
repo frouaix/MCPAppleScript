@@ -160,7 +160,65 @@ describe("local OAuth grants", () => {
     );
     time += 3_600_000;
     await assert.rejects(provider.verifyAccessToken(next.access_token));
-    await assert.rejects(provider.exchangeRefreshToken(), /cannot be refreshed/);
+  });
+
+  it("refreshes within the approval and revokes everything with the approval", async () => {
+    let time = 1_000_000;
+    const { provider, grants } = setup(
+      async () => ({ notes: "read" }),
+      () => time
+    );
+    const client = await register(provider);
+    const other = await register(provider);
+    const code = await authorize(provider, client);
+    const first = await provider.exchangeAuthorizationCode(
+      client,
+      code,
+      verifier,
+      redirectUri,
+      resource
+    );
+    const refreshToken = first.refresh_token;
+    assert.ok(refreshToken);
+    await assert.rejects(provider.exchangeRefreshToken(other, refreshToken), /Invalid refresh/);
+    await assert.rejects(
+      provider.exchangeRefreshToken(
+        client,
+        refreshToken,
+        undefined,
+        new URL("http://127.0.0.1:1/mcp")
+      )
+    );
+    time += 3_600_000;
+    await assert.rejects(provider.verifyAccessToken(first.access_token));
+    const second = await provider.exchangeRefreshToken(
+      client,
+      refreshToken,
+      ["mcp:tools"],
+      resource
+    );
+    const third = await provider.exchangeRefreshToken(client, refreshToken);
+    assert.equal(second.refresh_token, refreshToken);
+    await provider.verifyAccessToken(second.access_token);
+    const [approval] = provider.listApprovals();
+    assert.ok(approval);
+    assert.deepEqual(approval.permissions, { notes: "read" });
+    assert.equal(provider.revokeApproval(approval.id), true);
+    await assert.rejects(provider.verifyAccessToken(second.access_token));
+    await assert.rejects(provider.verifyAccessToken(third.access_token));
+    await assert.rejects(provider.exchangeRefreshToken(client, refreshToken));
+    assert.equal(grants.list().length, 0);
+
+    const again = await provider.exchangeAuthorizationCode(
+      client,
+      await authorize(provider, client),
+      verifier,
+      redirectUri,
+      resource
+    );
+    time += 24 * 3_600_000;
+    await assert.rejects(provider.exchangeRefreshToken(client, again.refresh_token ?? ""));
+    assert.equal(provider.listApprovals().length, 0);
   });
 
   it("allows the user to revoke approval before the code is exchanged", async () => {
@@ -175,5 +233,36 @@ describe("local OAuth grants", () => {
       provider.exchangeAuthorizationCode(client, code, verifier, redirectUri, resource)
     );
     assert.equal(provider.listPendingExchanges().length, 0);
+  });
+});
+
+describe("LocalOAuthProvider client persistence", () => {
+  it("restores saved registrations and drops invalid entries", async () => {
+    let saved: OAuthClientInformationFull[] = [];
+    const first = new LocalOAuthProvider(
+      resource,
+      new SessionGrantStore(),
+      async () => undefined,
+      Date.now,
+      { saveClients: (clients) => (saved = clients) }
+    );
+    const client = await register(first);
+    const restored = new LocalOAuthProvider(
+      resource,
+      new SessionGrantStore(),
+      async () => undefined,
+      Date.now,
+      {
+        savedClients: JSON.parse(
+          JSON.stringify([
+            ...saved,
+            { ...client, client_id: "B".repeat(32), redirect_uris: ["https://example.com/cb"] },
+            { client_id: "short" },
+          ])
+        ),
+      }
+    );
+    assert.deepEqual(await restored.clientsStore.getClient(client.client_id), client);
+    assert.equal(await restored.clientsStore.getClient("B".repeat(32)), undefined);
   });
 });

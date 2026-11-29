@@ -88,14 +88,16 @@ describe("Streamable HTTP capability boundary", () => {
       });
       assert.equal(revoked.status, 401);
       await transport2.terminateSession();
-      assert.equal(
-        (
-          await fetch(resource, {
-            headers: { Authorization: `Bearer ${calendar.token}` },
-          })
-        ).status,
-        401
+      const third = new Client({ name: "third", version: "1.0.0" });
+      await third.connect(
+        new StreamableHTTPClientTransport(resource, {
+          requestInit: { headers: { Authorization: `Bearer ${calendar.token}` } },
+        })
       );
+      assert.ok(
+        (await third.listTools()).tools.some((tool) => tool.name === "calendar.list_events")
+      );
+      await third.close();
     } finally {
       await first.close();
       await second.close();

@@ -7,6 +7,8 @@ import type { SessionGrant } from "./policy.js";
 const grantSchema = z.record(AppNameSchema, PermissionSchema);
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const MAX_GRANTS = 64;
+// A client may share one access token between several processes, each with its own session.
+const MAX_SESSIONS_PER_GRANT = 8;
 
 interface GrantRecord {
   id: string;
@@ -14,7 +16,7 @@ interface GrantRecord {
   resource: string;
   permissions: SessionGrant;
   expiresAt: number;
-  sessionId?: string;
+  sessionIds: Set<string>;
 }
 
 /**
@@ -48,6 +50,7 @@ export class SessionGrantStore {
       resource: input.resource,
       permissions,
       expiresAt: input.expiresAt,
+      sessionIds: new Set(),
     });
     return { token, grantId };
   }
@@ -55,10 +58,16 @@ export class SessionGrantStore {
   bind(token: string, resource: string, sessionId: string): void {
     if (!sessionId) throw new PolicyDeniedError("A session ID is required.");
     const grant = this.requireGrant(token, resource);
-    if (grant.sessionId !== undefined) {
-      throw new PolicyDeniedError("This grant is already bound to a session.");
+    if (grant.sessionIds.size >= MAX_SESSIONS_PER_GRANT) {
+      throw new PolicyDeniedError("This grant has reached its session limit.");
     }
-    grant.sessionId = sessionId;
+    grant.sessionIds.add(sessionId);
+  }
+
+  unbind(grantId: string, sessionId: string): void {
+    for (const grant of this.grants.values()) {
+      if (grant.id === grantId) grant.sessionIds.delete(sessionId);
+    }
   }
 
   inspect(
@@ -75,7 +84,7 @@ export class SessionGrantStore {
 
   authorize(token: string, resource: string, sessionId: string): SessionGrant {
     const grant = this.requireGrant(token, resource);
-    if (!sessionId || grant.sessionId !== sessionId) {
+    if (!sessionId || !grant.sessionIds.has(sessionId)) {
       throw new PolicyDeniedError("The token is not authorized for this session.");
     }
     return grant.permissions;
@@ -102,7 +111,7 @@ export class SessionGrantStore {
     resource: string;
     permissions: SessionGrant;
     expiresAt: number;
-    sessionId?: string;
+    sessionIds: string[];
   }> {
     this.pruneExpired();
     return Array.from(this.grants.values(), (grant) => ({
@@ -111,7 +120,7 @@ export class SessionGrantStore {
       resource: grant.resource,
       permissions: grant.permissions,
       expiresAt: grant.expiresAt,
-      sessionId: grant.sessionId,
+      sessionIds: [...grant.sessionIds],
     }));
   }
 

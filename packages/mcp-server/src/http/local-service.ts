@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
-import { chmod } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import express from "express";
 import { authorizationHandler } from "@modelcontextprotocol/sdk/server/auth/handlers/authorize.js";
 import { clientRegistrationHandler } from "@modelcontextprotocol/sdk/server/auth/handlers/register.js";
@@ -21,6 +22,7 @@ export async function startLocalService(options: {
   approvals: ApprovalQueue;
   port?: number;
   privateSocket?: { path: string; publicPort: number };
+  clientsFile?: string;
   executor?: typeof runExecutor;
 }) {
   const app = express();
@@ -72,9 +74,25 @@ export async function startLocalService(options: {
   resource = new URL(`http://127.0.0.1:${port}/mcp`);
   const issuer = new URL("/", resource);
   const grants = new SessionGrantStore();
+  let saving = Promise.resolve();
   const confirmations = new WriteConfirmations();
-  const provider = new LocalOAuthProvider(resource, grants, (request, signal) =>
-    options.approvals.request(request, signal)
+  const provider = new LocalOAuthProvider(
+    resource,
+    grants,
+    (request, signal) => options.approvals.request(request, signal),
+    Date.now,
+    {
+      diagnose: (event, data) => options.logger.warn(event, data),
+      savedClients: options.clientsFile ? await loadClients(options.clientsFile) : undefined,
+      saveClients: (clients) => {
+        if (!options.clientsFile) return;
+        saving = saving
+          .then(() => saveClients(options.clientsFile as string, clients))
+          .catch((error: unknown) =>
+            options.logger.error("Saving OAuth clients failed", { error: String(error) })
+          );
+      },
+    }
   );
   mcp = new McpHttpHandler(
     resource,
@@ -97,7 +115,7 @@ export async function startLocalService(options: {
         registration_endpoint: new URL("/register", issuer).href,
         revocation_endpoint: new URL("/revoke", issuer).href,
         response_types_supported: ["code"],
-        grant_types_supported: ["authorization_code"],
+        grant_types_supported: ["authorization_code", "refresh_token"],
         token_endpoint_auth_methods_supported: ["none"],
         revocation_endpoint_auth_methods_supported: ["none"],
         code_challenge_methods_supported: ["S256"],
@@ -105,10 +123,39 @@ export async function startLocalService(options: {
       },
     })
   );
-  app.use("/register", clientRegistrationHandler({ clientsStore: provider.clientsStore }));
-  app.use("/authorize", authorizationHandler({ provider }));
-  app.use("/token", tokenHandler({ provider }));
-  app.use("/revoke", revocationHandler({ provider }));
+  // Logs only the OAuth error code, never codes, tokens, or verifiers.
+  app.use(["/register", "/authorize", "/token", "/revoke"], (req, res, next) => {
+    const json = res.json.bind(res);
+    let error: unknown;
+    res.json = (body: unknown) => {
+      if (body && typeof body === "object") error = (body as { error?: unknown }).error;
+      return json(body);
+    };
+    res.once("finish", () => {
+      const location = res.getHeader("location");
+      if (typeof location === "string" && URL.canParse(location)) {
+        error ??= new URL(location).searchParams.get("error") ?? undefined;
+      }
+      if (res.statusCode >= 400 || error !== undefined) {
+        options.logger.warn("OAuth request failed", {
+          endpoint: req.baseUrl,
+          method: req.method,
+          status: res.statusCode,
+          error: typeof error === "string" ? error : null,
+        });
+      }
+    });
+    next();
+  });
+  // Requests reach the backend through one gateway, so per-IP keys are meaningless here.
+  const rateLimit = { keyGenerator: () => "local" };
+  app.use(
+    "/register",
+    clientRegistrationHandler({ clientsStore: provider.clientsStore, rateLimit })
+  );
+  app.use("/authorize", authorizationHandler({ provider, rateLimit }));
+  app.use("/token", tokenHandler({ provider, rateLimit }));
+  app.use("/revoke", revocationHandler({ provider, rateLimit }));
 
   return {
     resource,
@@ -116,8 +163,11 @@ export async function startLocalService(options: {
     confirmations,
     clientName: (id: string) => provider.clientName(id),
     listPendingExchanges: () => provider.listPendingExchanges(),
+    listApprovals: () => provider.listApprovals(),
+    revokeApproval: (id: string) => provider.revokeApproval(id),
     revokePendingExchange: (id: string) => provider.revokePendingExchange(id),
     async close(): Promise<void> {
+      await saving;
       options.approvals.close();
       confirmations.close();
       await mcp.close();
@@ -127,4 +177,19 @@ export async function startLocalService(options: {
       );
     },
   };
+}
+
+async function loadClients(file: string): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(file, "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+async function saveClients(file: string, clients: unknown[]): Promise<void> {
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  const temporary = `${file}.tmp`;
+  await writeFile(temporary, JSON.stringify(clients), { mode: 0o600 });
+  await rename(temporary, file);
 }
