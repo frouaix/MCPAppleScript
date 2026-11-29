@@ -1,4 +1,4 @@
-import { AppName, AppNameSchema, Config, Permission } from "../config/schema.js";
+import { AppName, AppNameSchema, Config, Permission, PermissionSchema } from "../config/schema.js";
 import { ConfigError, PolicyDeniedError } from "../util/errors.js";
 import { Logger } from "../util/logging.js";
 
@@ -12,13 +12,16 @@ export interface PolicyContext {
   action?: string;
 }
 
+export type SessionGrant = Readonly<Partial<Record<AppName, Permission>>>;
+
 export class PolicyEngine {
   private readonly permissions: Readonly<Record<AppName, Permission>>;
 
   constructor(
     config: Config,
     private readonly logger: Logger,
-    readonly profile?: string
+    readonly profile?: string,
+    private readonly sessionGrant?: () => SessionGrant | undefined
   ) {
     const grant =
       profile === undefined
@@ -43,7 +46,20 @@ export class PolicyEngine {
   }
 
   getPermissions(): Readonly<Record<AppName, Permission>> {
-    return this.permissions;
+    if (!this.sessionGrant) return this.permissions;
+    const grant = this.sessionGrant();
+    return Object.freeze(
+      Object.fromEntries(
+        AppNameSchema.options.map((app) => {
+          const parsed = PermissionSchema.safeParse(
+            grant && Object.hasOwn(grant, app) ? grant[app] : undefined
+          );
+          const permission = parsed.success ? parsed.data : "off";
+          const ceiling = this.permissions[app];
+          return [app, LEVEL[permission] <= LEVEL[ceiling] ? permission : ceiling];
+        })
+      ) as Record<AppName, Permission>
+    );
   }
 
   assertAllowed({ toolName, app, action }: PolicyContext): void {
@@ -55,7 +71,7 @@ export class PolicyEngine {
         : WRITE_TOOLS.has(toolName)
           ? "readwrite"
           : undefined;
-    const permission = this.permissions[app];
+    const permission = this.getPermissions()[app];
     if (!required || LEVEL[permission] < LEVEL[required]) {
       this.logger.warn("Policy denied", { toolName, app, action, permission, required });
       throw new PolicyDeniedError(

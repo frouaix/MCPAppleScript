@@ -24,6 +24,16 @@ and explicit startup failures.
 App operation tests use dry runs or guaranteed pre-execution denials; they do not read
 or write personal app data. They do not inherit the user's configured permissions.
 
+Set `APPLESCRIPT_LOCAL_APP_BINARY` to the built `mcp-app-service` to include its
+synthetic gateway/OAuth lifecycle test. Set `APPLESCRIPT_INSPECTOR_BINARY` and
+`APPLESCRIPT_MCPDO_BINARY` to the installed clients' JavaScript entry points to
+exercise their unmodified OAuth flows. These checks grant no app access and use
+isolated temporary storage, not the user's keychain or client configuration.
+
+Inspector CLI 2.13.0 completes the flow. The mcpdo 2.13.0 check documents an
+incompatibility: its helper and daemon try to initialize two sessions with one
+token. Rejection is required by our session-only grants, not a compatibility pass.
+
 ## Real-app acceptance tests (macOS, opt-in)
 
 Run `APPLESCRIPT_E2E=1 pnpm test:integration` locally, with `CI` unset.

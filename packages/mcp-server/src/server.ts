@@ -1,11 +1,12 @@
 import { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Config } from "./config/schema.js";
 import { PolicyEngine } from "./policy/policy.js";
-import { ExecutorOptions } from "./exec/executor.js";
+import type { SessionGrant } from "./policy/policy.js";
+import { ExecutorOptions, runExecutor } from "./exec/executor.js";
 import { ExecutorRequest } from "./exec/types.js";
 import { Logger } from "./util/logging.js";
 import { randomUUID } from "node:crypto";
-import { ConfirmationManager } from "./mode/confirmation.js";
+import { ConfirmationManager, type ConfirmationService } from "./mode/confirmation.js";
 import {
   AppRegistry,
   NotesAdapter,
@@ -33,12 +34,15 @@ export interface ServerDeps {
   config: Config;
   logger: Logger;
   profile?: string;
+  sessionGrant?: () => SessionGrant | undefined;
+  executor?: typeof runExecutor;
+  confirmation?: ConfirmationService;
 }
 
 export function createServer(deps: ServerDeps): McpServer {
-  const { config, logger, profile } = deps;
-  const policy = new PolicyEngine(config, logger, profile);
-  const confirmation = new ConfirmationManager();
+  const { config, logger, profile, sessionGrant, executor = runExecutor } = deps;
+  const policy = new PolicyEngine(config, logger, profile, sessionGrant);
+  const confirmation = deps.confirmation ?? new ConfirmationManager();
 
   // Build app registry with all supported adapters
   const appRegistry = new AppRegistry();
@@ -92,8 +96,6 @@ export function createServer(deps: ServerDeps): McpServer {
 
   /** Execute an internal operation and return an MCP tool result. */
   const executeTemplate: ExecuteTemplateFn = async (templateId, bundleId, parameters, dryRun) => {
-    const { runExecutor } = await import("./exec/executor.js");
-
     const request: ExecutorRequest = {
       requestId: randomUUID(),
       bundleId,
@@ -103,7 +105,7 @@ export function createServer(deps: ServerDeps): McpServer {
       timeoutMs: config.defaultTimeoutMs,
       dryRun,
     };
-    const response = await runExecutor(request, executorOptions);
+    const response = await executor(request, executorOptions);
     if (!response.ok) {
       return {
         content: [{ type: "text", text: `Error: ${response.error.message}` }],
@@ -137,7 +139,7 @@ export function createServer(deps: ServerDeps): McpServer {
   registerAppReadTools(toolDeps);
 
   // Attach the low-level server to the confirmation manager for elicitation
-  confirmation.attachServer(server.server);
+  if (confirmation instanceof ConfirmationManager) confirmation.attachServer(server.server);
 
   logger.info("MCP server created", {
     version: VERSION,

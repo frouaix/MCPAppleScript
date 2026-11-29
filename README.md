@@ -18,7 +18,26 @@ MCP client -> TypeScript server -> osascript -> macOS apps
 
 The server validates requests, enforces immutable per-app permissions, maps operations
 through app adapters, and executes parameterized AppleScript or a Swift native helper.
-There is no HTTP listener, raw-script tool, or arbitrary-template tool.
+The supported stdio server has no HTTP listener, raw-script tool, or arbitrary-template tool.
+
+An experimental HTTP app can be built with `bash scripts/build-local-app.sh`. It is not
+ready for private data: signing/update continuity and desktop client compatibility are
+not yet verified. Packaged probes attribute Automation, Calendars, Reminders, Contacts,
+and Photos grants to MCPAppleScript. A separate HTTP gateway forwards requests over a private Unix socket;
+the app-owned backend validates grants, handles local approvals, and builds operations. Local
+bearer tokens and client names do not protect against arbitrary processes running as the
+same user.
+To check attribution without reading app content, open the built app and use its
+permission probe; macOS may request broad access. Inspect the sender in Privacy & Security.
+The gateway cannot issue grants or approve writes. This separation is not a macOS sandbox:
+backend bugs and arbitrary same-user processes can still bypass these controls.
+The build defaults to ad-hoc signing. Set `MCP_APP_SIGNING_IDENTITY` to your signing
+identity to sign the app and nested executables consistently; this does not establish
+update continuity or notarize the app.
+Synthetic OAuth checks pass with the JavaScript SDK and Inspector CLI 2.13.0.
+mcpdo 2.13.0 is incompatible: its sign-in helper and daemon initialize separate
+MCP sessions with one token, which our session-only grants reject.
+Desktop client support remains unverified.
 
 Adapters exist for Notes, Calendar, Reminders, Mail, Contacts, Messages, Photos, Music,
 Finder, and Safari. Support varies by app; not every app implements every CRUD operation.
@@ -165,6 +184,7 @@ it launches may also use that grant without the MCP server's permission checks.
 
 Updates, deletions, and actions named `send`, `move`, or `do_javascript` require user
 confirmation through MCP **form elicitation**, in addition to `readwrite`.
+The client supplies the response, so a malicious client can falsely confirm it.
 If the client does not support form elicitation, those operations are blocked.
 Declining or cancelling stops the operation; there is no model-echoed token fallback.
 Dry runs still require the appropriate app permission and pass adapter validation,

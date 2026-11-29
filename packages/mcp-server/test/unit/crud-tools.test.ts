@@ -17,6 +17,62 @@ import { ConfirmationManager } from "../../src/mode/confirmation.js";
 import { registerCrudTools } from "../../src/tools/crud-tools.js";
 
 describe("CRUD user confirmation boundary", () => {
+  for (const [name, args] of [
+    ["app.update", { app: "notes", id: "123", properties: { body: "new" } }],
+    ["app.delete", { app: "notes", id: "123" }],
+    ["app.action", { app: "mail", action: "send", parameters: { messageId: "123" } }],
+  ] as const) {
+    it(`does not execute ${name} if access is revoked during confirmation`, async () => {
+      const server = new McpServer({ name: "test", version: "1" });
+      const client = new Client(
+        { name: "test", version: "1" },
+        { capabilities: { elicitation: { form: {} } } }
+      );
+      let active = true;
+      client.setRequestHandler(ElicitRequestSchema, async () => {
+        active = false;
+        return { action: "accept", content: { confirm: true } };
+      });
+      const registry = new AppRegistry();
+      registry.register(new NotesAdapter());
+      registry.register(new MailAdapter());
+      const confirmation = new ConfirmationManager();
+      confirmation.attachServer(server.server);
+      let executions = 0;
+      registerCrudTools({
+        server,
+        registerTool: () => {},
+        appRegistry: registry,
+        policy: new PolicyEngine(
+          ConfigSchema.parse({ permissions: { default: "readwrite" } }),
+          new Logger({ level: "error", redact: [] }),
+          undefined,
+          () => (active ? { notes: "readwrite", mail: "readwrite" } : undefined)
+        ),
+        confirmation,
+        validationContext: {
+          finderConfig: { allowedPaths: [] },
+          safariConfig: { doJavaScript: false },
+        },
+        executeTemplate: async () => {
+          executions++;
+          return { content: [{ type: "text", text: "{}" }] };
+        },
+      });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      try {
+        await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+        const result = await client.callTool({ name, arguments: args });
+        assert.equal(result.isError, true);
+        assert.equal(active, false);
+        assert.equal(executions, 0);
+      } finally {
+        await client.close();
+        await server.close();
+      }
+    });
+  }
+
   it("rejects invalid Notes and Messages operations before confirmation or execution", async () => {
     const server = new McpServer({ name: "test", version: "1" });
     const client = new Client(

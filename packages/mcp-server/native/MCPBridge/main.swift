@@ -262,6 +262,12 @@ struct MCPBridge {
         do {
             let input = FileHandle.standardInput.readDataToEndOfFile()
             let request = try JSONDecoder().decode(Request.self, from: input)
+            if request.operation.hasPrefix("probe.") {
+                let result = try await executePermissionProbe(request.operation)
+                let data = try JSONSerialization.data(withJSONObject: result)
+                FileHandle.standardOutput.write(data)
+                return
+            }
             if request.operation.hasPrefix("photos.") {
                 let photosRequest = try JSONDecoder().decode(PhotosRequest.self, from: input)
                 let result = try await executePhotosRequest(photosRequest)

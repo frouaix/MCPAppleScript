@@ -1,6 +1,15 @@
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 
-export class ConfirmationManager {
+export interface ConfirmationService {
+  requestConfirmation(
+    action: string,
+    details: string,
+    signal?: AbortSignal,
+    requestId?: string | number
+  ): Promise<{ confirmed: boolean; message: string }>;
+}
+
+export class ConfirmationManager implements ConfirmationService {
   private server: Server | undefined;
 
   attachServer(server: Server): void {
@@ -9,7 +18,8 @@ export class ConfirmationManager {
 
   async requestConfirmation(
     action: string,
-    details: string
+    details: string,
+    signal?: AbortSignal
   ): Promise<{ confirmed: boolean; message: string }> {
     if (!this.server?.getClientCapabilities()?.elicitation?.form) {
       return {
@@ -20,15 +30,18 @@ export class ConfirmationManager {
       };
     }
 
-    const result = await this.server.elicitInput({
-      mode: "form",
-      message: `Confirm ${action}:\n\n${details}`,
-      requestedSchema: {
-        type: "object",
-        properties: { confirm: { type: "boolean", title: "Allow this operation" } },
-        required: ["confirm"],
+    const result = await this.server.elicitInput(
+      {
+        mode: "form",
+        message: `Confirm ${action}:\n\n${details}`,
+        requestedSchema: {
+          type: "object",
+          properties: { confirm: { type: "boolean", title: "Allow this operation" } },
+          required: ["confirm"],
+        },
       },
-    });
+      { signal }
+    );
     const confirmed = result.action === "accept" && result.content?.confirm === true;
     return {
       confirmed,

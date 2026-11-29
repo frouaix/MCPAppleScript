@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { PolicyEngine } from "../../src/policy/policy.js";
+import { PolicyEngine, SessionGrant } from "../../src/policy/policy.js";
 import { AppNameSchema, ConfigSchema, Permission } from "../../src/config/schema.js";
 import { ConfigError, PolicyDeniedError } from "../../src/util/errors.js";
 import { Logger } from "../../src/util/logging.js";
@@ -105,6 +105,26 @@ describe("PolicyEngine", () => {
     assert.equal(organizer.getPermissions().notes, "readwrite");
     assert.equal(organizer.getPermissions().mail, "off");
     assert.ok(Object.isFrozen(research.getPermissions()));
+  });
+
+  it("intersects live session grants with the ceiling and fails closed on revocation", () => {
+    let grant: SessionGrant | undefined = { notes: "readwrite", calendar: "read" };
+    const policy = new PolicyEngine(
+      ConfigSchema.parse({
+        permissions: { default: "off", apps: { notes: "read", calendar: "readwrite" } },
+      }),
+      logger,
+      undefined,
+      () => grant
+    );
+    assert.equal(policy.getPermissions().notes, "read");
+    assert.equal(policy.getPermissions().calendar, "read");
+    assert.equal(policy.getPermissions().mail, "off");
+    assert.throws(() => policy.assertAllowed({ toolName: "app.update", app: "notes" }));
+    grant = JSON.parse('{"calendar":"invalid"}');
+    assert.throws(() => policy.assertAllowed({ toolName: "app.list", app: "calendar" }));
+    grant = undefined;
+    assert.throws(() => policy.assertAllowed({ toolName: "app.list", app: "calendar" }));
   });
 
   it("rejects unknown profiles, including prototype property names", () => {
