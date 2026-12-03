@@ -180,6 +180,7 @@ describe("local OAuth grants", () => {
     );
     const refreshToken = first.refresh_token;
     assert.ok(refreshToken);
+    const firstGrant = grants.inspect(first.access_token, resource.href);
     await assert.rejects(provider.exchangeRefreshToken(other, refreshToken), /Invalid refresh/);
     await assert.rejects(
       provider.exchangeRefreshToken(
@@ -199,6 +200,11 @@ describe("local OAuth grants", () => {
     );
     const third = await provider.exchangeRefreshToken(client, refreshToken);
     assert.equal(second.refresh_token, refreshToken);
+    assert.equal(grants.inspect(second.access_token, resource.href).familyId, firstGrant.familyId);
+    assert.equal(
+      grants.inspect(second.access_token, resource.href).sessionExpiresAt,
+      firstGrant.sessionExpiresAt
+    );
     await provider.verifyAccessToken(second.access_token);
     const [approval] = provider.listApprovals();
     assert.ok(approval);

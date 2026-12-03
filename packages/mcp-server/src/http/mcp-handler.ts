@@ -15,6 +15,8 @@ const MAX_SESSIONS = 64;
 interface Session {
   transport: StreamableHTTPServerTransport;
   grantId: string;
+  familyId: string;
+  token: string;
   timer?: ReturnType<typeof setTimeout>;
   closing?: Promise<void>;
   requestSignals: Map<string | number, AbortController>;
@@ -48,10 +50,15 @@ export class McpHttpHandler {
     ) {
       throw new Error("The MCP resource must be a loopback HTTP URL ending in /mcp.");
     }
-    this.unsubscribeRevocations = grants.onRevocation((grantId) => {
-      this.confirmations.cancelGrant(grantId);
+    this.unsubscribeRevocations = grants.onRevocation((event) => {
+      for (const grantId of event.grantIds) this.confirmations.cancelGrant(grantId);
       for (const [sessionId, session] of this.sessions) {
-        if (session.grantId === grantId) {
+        const familyRevoked =
+          event.familyId === session.familyId &&
+          (event.reason === "family-revoked" || event.reason === "family-expired");
+        const currentGrantRevoked =
+          event.reason === "revoked" && event.grantIds.includes(session.grantId);
+        if (familyRevoked || currentGrantRevoked) {
           void this.closeSession(sessionId, session).catch(() =>
             this.logger.error("Revoked session shutdown failed")
           );
@@ -82,10 +89,14 @@ export class McpHttpHandler {
     }
     const token = match[1];
     let grantId: string;
+    let familyId: string;
     let clientId: string;
-    let expiresAt: number;
+    let sessionExpiresAt: number;
     try {
-      ({ grantId, clientId, expiresAt } = this.grants.inspect(token, this.resource.href));
+      ({ grantId, familyId, clientId, sessionExpiresAt } = this.grants.inspect(
+        token,
+        this.resource.href
+      ));
     } catch {
       this.respond(res, 401, "Invalid bearer token.");
       return;
@@ -119,15 +130,21 @@ export class McpHttpHandler {
         return;
       }
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: () => sessionId });
-      const session: Session = { transport, grantId, requestSignals: new Map() };
+      const session: Session = {
+        transport,
+        grantId,
+        familyId,
+        token,
+        requestSignals: new Map(),
+      };
       this.sessions.set(sessionId, session);
       transport.onclose = () => this.endSession(sessionId, session);
-      this.scheduleExpiry(sessionId, session, expiresAt);
+      this.scheduleExpiry(sessionId, session, sessionExpiresAt);
       try {
         const server = createServer({
           config: this.config,
           logger: this.logger,
-          sessionGrant: () => this.grants.authorize(token, this.resource.href, sessionId),
+          sessionGrant: () => this.grants.authorize(session.token, this.resource.href, sessionId),
           executor: this.executor,
           confirmation: this.confirmations.forGrant(
             grantId,
@@ -150,12 +167,18 @@ export class McpHttpHandler {
       this.respond(res, 404, "Session not found.");
       return;
     }
+    if (session.familyId !== familyId) {
+      this.respond(res, 401, "Bearer token belongs to a different approval.");
+      return;
+    }
     try {
       this.grants.authorize(token, this.resource.href, sessionHeader);
     } catch {
       this.respond(res, 401, "Bearer token is not authorized for this session.");
       return;
     }
+    session.token = token;
+    session.grantId = grantId;
     const requestId = jsonRpcRequestId(body);
     if (requestId !== undefined) {
       if (session.requestSignals.has(requestId)) {
@@ -179,7 +202,7 @@ export class McpHttpHandler {
   async revokeSession(sessionId: string): Promise<void> {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error("Session not found.");
-    this.grants.revoke(session.grantId);
+    this.grants.revokeFamily(session.familyId);
     await this.closeSession(sessionId, session);
   }
 
@@ -205,7 +228,7 @@ export class McpHttpHandler {
     this.sessions.delete(sessionId);
     for (const controller of session.requestSignals.values()) controller.abort();
     session.requestSignals.clear();
-    this.grants.unbind(session.grantId, sessionId);
+    this.grants.unbind(session.familyId, sessionId);
   }
 
   private scheduleExpiry(sessionId: string, session: Session, expiresAt: number): void {

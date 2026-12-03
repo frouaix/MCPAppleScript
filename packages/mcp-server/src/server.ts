@@ -33,15 +33,14 @@ const VERSION = "0.2.0";
 export interface ServerDeps {
   config: Config;
   logger: Logger;
-  profile?: string;
   sessionGrant?: () => SessionGrant | undefined;
   executor?: typeof runExecutor;
   confirmation: ConfirmationService;
 }
 
 export function createServer(deps: ServerDeps): McpServer {
-  const { config, logger, profile, sessionGrant, executor = runExecutor } = deps;
-  const policy = new PolicyEngine(config, logger, profile, sessionGrant);
+  const { config, logger, sessionGrant, executor = runExecutor } = deps;
+  const policy = new PolicyEngine(config, logger, sessionGrant);
   const confirmation = deps.confirmation;
 
   // Build app registry with all supported adapters
@@ -140,7 +139,6 @@ export function createServer(deps: ServerDeps): McpServer {
 
   logger.info("MCP server created", {
     version: VERSION,
-    profile: profile ?? null,
     permissions: policy.getPermissions(),
     toolCount: registeredTools.size,
     apps: appNames,

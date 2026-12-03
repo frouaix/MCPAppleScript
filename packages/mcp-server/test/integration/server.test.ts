@@ -2,32 +2,37 @@ import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { AppNameSchema, ConfigSchema } from "../../src/config/schema.js";
+import type { SessionGrant } from "../../src/policy/policy.js";
 import { httpFixture } from "./http-fixture.js";
 
 describe("MCP HTTP session isolation", () => {
   let fixture: Awaited<ReturnType<typeof httpFixture>>;
   const config = ConfigSchema.parse({
     permissions: { default: "readwrite", apps: { mail: "off", contacts: "read" } },
-    profiles: {
-      research: { apps: { notes: "read", music: "read" } },
-      private: { apps: { notes: "read", calendar: "read" } },
-      remindersRead: { apps: { reminders: "read" } },
-      contactsRead: { apps: { contacts: "read" } },
-      photosRead: { apps: { photos: "read" } },
-      disabled: {},
-      organizer: { default: "readwrite" },
-    },
     logging: { level: "error" },
   });
 
-  async function connect(profile?: string): Promise<Client> {
-    const requested = profile ? config.profiles[profile] : config.permissions;
-    if (!requested) throw new Error(`Unknown fixture grant: ${profile}`);
-    return fixture.connect(
-      Object.fromEntries(
-        AppNameSchema.options.map((app) => [app, requested.apps[app] ?? requested.default])
-      )
-    );
+  const sessionGrants: Record<string, SessionGrant> = {
+    research: { notes: "read", music: "read" },
+    private: { notes: "read", calendar: "read" },
+    remindersRead: { reminders: "read" },
+    contactsRead: { contacts: "read" },
+    photosRead: { photos: "read" },
+    disabled: {},
+    organizer: Object.fromEntries(AppNameSchema.options.map((app) => [app, "readwrite" as const])),
+  };
+
+  async function connect(grantName?: string): Promise<Client> {
+    const permissions = grantName
+      ? sessionGrants[grantName]
+      : Object.fromEntries(
+          AppNameSchema.options.map((app) => [
+            app,
+            config.permissions.apps[app] ?? config.permissions.default,
+          ])
+        );
+    if (!permissions) throw new Error(`Unknown fixture grant: ${grantName}`);
+    return fixture.connect(permissions);
   }
 
   before(async () => {
@@ -176,7 +181,7 @@ describe("MCP HTTP session isolation", () => {
     );
   });
 
-  it("uses EventKit for Calendar reads and writes while enforcing profile grants", async () => {
+  it("uses EventKit for Calendar reads and writes while enforcing session grants", async () => {
     const organizer = await connect("organizer");
     const research = await connect("private");
     const bounds = { startDate: "2026-11-23T00:00:00-08:00", endDate: "2026-11-24T00:00:00-08:00" };
@@ -247,7 +252,7 @@ describe("MCP HTTP session isolation", () => {
     }
   });
 
-  it("uses EventKit for Reminders while enforcing read-only profiles", async () => {
+  it("uses EventKit for Reminders while enforcing read-only session grants", async () => {
     const organizer = await connect("organizer");
     const reader = await connect("remindersRead");
     const due = await reader.callTool({
@@ -302,7 +307,7 @@ describe("MCP HTTP session isolation", () => {
     }
   });
 
-  it("uses the Contacts framework and enforces read-only profiles", async () => {
+  it("uses the Contacts framework and enforces read-only session grants", async () => {
     const reader = await connect("contactsRead");
     const tools = await reader.listTools();
     assert.ok(tools.tools.some((tool) => tool.name === "contacts.search"));
@@ -385,7 +390,6 @@ describe("MCP HTTP session isolation", () => {
       const grants = JSON.parse(first.text);
       assert.equal(grants.permissions.notes, expected);
       assert.equal(grants.permissions.mail, "off");
-      assert.equal(grants.profile, null);
     }
 
     for (const name of ["app.list_containers", "app.list", "app.get", "app.search"]) {
@@ -455,7 +459,6 @@ describe("MCP HTTP session isolation", () => {
     const first = inspection.content[0];
     assert.ok(first && first.type === "text");
     const grants = JSON.parse(first.text);
-    assert.equal(grants.profile, null);
     assert.equal(grants.permissions.notes, "readwrite");
     assert.equal(grants.permissions.mail, "off");
     assert.equal(grants.permissions.contacts, "read");
@@ -479,7 +482,7 @@ describe("MCP HTTP session isolation", () => {
     }
   });
 
-  it("preserves Finder and Safari restrictions under a readwrite profile", async () => {
+  it("preserves Finder and Safari restrictions under a readwrite session grant", async () => {
     const client = await connect("organizer");
     for (const [name, args] of [
       ["app.list_containers", { app: "finder" }],

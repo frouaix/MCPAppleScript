@@ -44,7 +44,6 @@ describe("CRUD user confirmation boundary", () => {
         policy: new PolicyEngine(
           ConfigSchema.parse({ permissions: { default: "readwrite" } }),
           new Logger({ level: "error", redact: [] }),
-          undefined,
           () => (active ? { notes: "readwrite", mail: "readwrite" } : undefined)
         ),
         confirmation,

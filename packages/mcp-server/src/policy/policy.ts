@@ -1,5 +1,5 @@
 import { AppName, AppNameSchema, Config, Permission, PermissionSchema } from "../config/schema.js";
-import { ConfigError, PolicyDeniedError } from "../util/errors.js";
+import { PolicyDeniedError } from "../util/errors.js";
 import { Logger } from "../util/logging.js";
 
 const LEVEL: Record<Permission, number> = { off: 0, read: 1, readwrite: 2 };
@@ -20,26 +20,12 @@ export class PolicyEngine {
   constructor(
     config: Config,
     private readonly logger: Logger,
-    readonly profile?: string,
     private readonly sessionGrant?: () => SessionGrant | undefined
   ) {
-    const grant =
-      profile === undefined
-        ? config.permissions
-        : Object.hasOwn(config.profiles, profile)
-          ? config.profiles[profile]
-          : undefined;
-    if (!grant) {
-      throw new ConfigError(`Unknown permission profile "${profile}". Configure it in "profiles".`);
-    }
-
     this.permissions = Object.freeze(
       Object.fromEntries(
         AppNameSchema.options.map((app) => {
-          const ceiling = config.permissions.apps[app] ?? config.permissions.default;
-          const requested = grant.apps[app] ?? grant.default;
-          const effective = LEVEL[requested] <= LEVEL[ceiling] ? requested : ceiling;
-          return [app, effective];
+          return [app, config.permissions.apps[app] ?? config.permissions.default];
         })
       ) as Record<AppName, Permission>
     );
@@ -76,7 +62,7 @@ export class PolicyEngine {
       this.logger.warn("Policy denied", { toolName, app, action, permission, required });
       throw new PolicyDeniedError(
         `${toolName}${action ? ` (${action})` : ""} requires ${required ?? "a supported operation"} access to ${app}; this instance has ${permission} access.`,
-        { toolName, app, permission, profile: this.profile ?? null }
+        { toolName, app, permission }
       );
     }
   }

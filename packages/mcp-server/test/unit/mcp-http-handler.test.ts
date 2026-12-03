@@ -34,6 +34,71 @@ async function setup(executor?: typeof runExecutor) {
 }
 
 describe("Streamable HTTP capability boundary", () => {
+  it("renews an expired access token without losing its MCP session", async () => {
+    const { listener, handler, grants, resource } = await setup();
+    const familyExpiresAt = Date.now() + 5_000;
+    const firstGrant = grants.issue({
+      clientId: "client",
+      resource: resource.href,
+      permissions: { notes: "read" },
+      expiresAt: Date.now() + 300,
+      familyId: "approval",
+      familyExpiresAt,
+    });
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${firstGrant.token}`,
+    };
+    const client = new Client({ name: "client", version: "1" });
+    const transport = new StreamableHTTPClientTransport(resource, {
+      requestInit: { headers },
+    });
+    try {
+      await client.connect(transport);
+      assert.ok((await client.listTools()).tools.some((tool) => tool.name === "notes.list_notes"));
+
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const refreshedGrant = grants.issue({
+        clientId: "client",
+        resource: resource.href,
+        permissions: { notes: "read" },
+        expiresAt: Date.now() + 1_000,
+        familyId: "approval",
+        familyExpiresAt,
+      });
+      headers.Authorization = `Bearer ${refreshedGrant.token}`;
+
+      const unrelatedGrant = grants.issue({
+        clientId: "client",
+        resource: resource.href,
+        permissions: { notes: "read" },
+        expiresAt: Date.now() + 1_000,
+        familyId: "different-approval",
+        familyExpiresAt: Date.now() + 5_000,
+      });
+      const unrelatedRequest = await fetch(resource, {
+        method: "POST",
+        headers: {
+          ...headers,
+          Authorization: `Bearer ${unrelatedGrant.token}`,
+          "Mcp-Session-Id": transport.sessionId ?? "",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      });
+      assert.equal(unrelatedRequest.status, 401);
+
+      assert.ok((await client.listTools()).tools.some((tool) => tool.name === "notes.list_notes"));
+      assert.deepEqual(grants.list()[0]?.sessionIds, [transport.sessionId]);
+    } finally {
+      await client.close();
+      await handler.close();
+      listener.closeAllConnections();
+      await new Promise<void>((resolve, reject) =>
+        listener.close((error) => (error ? reject(error) : resolve()))
+      );
+    }
+  });
+
   it("isolates sessions and rejects revoked or cross-session bearer tokens", async () => {
     const { listener, grants, handler, resource } = await setup();
     const notes = grants.issue({
@@ -159,8 +224,8 @@ describe("Streamable HTTP capability boundary", () => {
     const expired = new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error("Session did not expire")), 3000);
       timeout.unref();
-      const unsubscribe = grants.onRevocation((grantId) => {
-        if (grantId === grant.grantId) {
+      const unsubscribe = grants.onRevocation((event) => {
+        if (event.familyId === grant.grantId && event.reason === "family-revoked") {
           clearTimeout(timeout);
           unsubscribe();
           resolve();

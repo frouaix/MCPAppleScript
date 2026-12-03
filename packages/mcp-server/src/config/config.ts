@@ -36,12 +36,12 @@ export function loadConfig(): Config {
 
   const raw = loadConfigFromFile(configPath);
   if (raw && typeof raw === "object") {
-    const legacy = ["apps", "modes", "defaultMode", "runScript", "executorPath"].filter(
+    const legacy = ["apps", "modes", "defaultMode", "runScript", "executorPath", "profiles"].filter(
       (key) => key in raw
     );
     if (legacy.length > 0) {
       throw new ConfigError(
-        `Legacy config keys at ${configPath}: ${legacy.join(", ")}. Replace them with "permissions" and "profiles" using app names (e.g. notes), not bundle IDs. See README.md for migration.`
+        `Legacy config keys at ${configPath}: ${legacy.join(", ")}. Configure app access with "permissions" using app names (e.g. notes), not bundle IDs. See README.md for migration.`
       );
     }
   }

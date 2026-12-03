@@ -408,6 +408,8 @@ export class LocalOAuthProvider implements OAuthServerProvider {
       resource: this.resource.href,
       permissions: approval.permissions,
       expiresAt,
+      familyId: approval.id,
+      familyExpiresAt: approval.expiresAt,
     });
     approval.grantIds.push(grantId);
     return {
@@ -421,7 +423,7 @@ export class LocalOAuthProvider implements OAuthServerProvider {
   private removeApproval(digest: string): void {
     const approval = this.approvals.get(digest);
     this.approvals.delete(digest);
-    for (const id of approval?.grantIds ?? []) this.grants.revoke(id);
+    if (approval) this.grants.revokeFamily(approval.id);
   }
 
   private pruneApprovals(): void {

@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { PolicyEngine, SessionGrant } from "../../src/policy/policy.js";
 import { AppNameSchema, ConfigSchema, Permission } from "../../src/config/schema.js";
-import { ConfigError, PolicyDeniedError } from "../../src/util/errors.js";
+import { PolicyDeniedError } from "../../src/util/errors.js";
 import { Logger } from "../../src/util/logging.js";
 
 const logger = new Logger({ level: "error", redact: [] });
@@ -67,17 +67,17 @@ describe("PolicyEngine", () => {
     assert.equal(policy.getPermissions().calendar, "readwrite");
   });
 
-  it("intersects profiles with the ceiling for every permission pair", () => {
+  it("intersects session grants with the ceiling for every permission pair", () => {
     const permissions: Permission[] = ["off", "read", "readwrite"];
     for (const ceiling of permissions) {
       for (const requested of permissions) {
+        const grant: SessionGrant = Object.fromEntries(
+          AppNameSchema.options.map((app) => [app, requested])
+        );
         const policy = new PolicyEngine(
-          ConfigSchema.parse({
-            permissions: { default: ceiling },
-            profiles: { test: { default: requested } },
-          }),
+          ConfigSchema.parse({ permissions: { default: ceiling } }),
           logger,
-          "test"
+          () => grant
         );
         const expected =
           permissions[Math.min(permissions.indexOf(ceiling), permissions.indexOf(requested))];
@@ -88,25 +88,6 @@ describe("PolicyEngine", () => {
     }
   });
 
-  it("keeps simultaneous profile grants separate, immutable, and independent of config changes", () => {
-    const config = ConfigSchema.parse({
-      permissions: { default: "readwrite", apps: { mail: "off" } },
-      profiles: {
-        research: { apps: { notes: "read" } },
-        organizer: { default: "readwrite" },
-      },
-    });
-    const research = new PolicyEngine(config, logger, "research");
-    const organizer = new PolicyEngine(config, logger, "organizer");
-    config.permissions.default = "off";
-    if (config.profiles.research) config.profiles.research.apps.notes = "readwrite";
-    assert.equal(research.getPermissions().notes, "read");
-    assert.equal(research.getPermissions().calendar, "off");
-    assert.equal(organizer.getPermissions().notes, "readwrite");
-    assert.equal(organizer.getPermissions().mail, "off");
-    assert.ok(Object.isFrozen(research.getPermissions()));
-  });
-
   it("intersects live session grants with the ceiling and fails closed on revocation", () => {
     let grant: SessionGrant | undefined = { notes: "readwrite", calendar: "read" };
     const policy = new PolicyEngine(
@@ -114,7 +95,6 @@ describe("PolicyEngine", () => {
         permissions: { default: "off", apps: { notes: "read", calendar: "readwrite" } },
       }),
       logger,
-      undefined,
       () => grant
     );
     assert.equal(policy.getPermissions().notes, "read");
@@ -125,12 +105,6 @@ describe("PolicyEngine", () => {
     assert.throws(() => policy.assertAllowed({ toolName: "app.list", app: "calendar" }));
     grant = undefined;
     assert.throws(() => policy.assertAllowed({ toolName: "app.list", app: "calendar" }));
-  });
-
-  it("rejects unknown profiles, including prototype property names", () => {
-    for (const profile of ["missing", "constructor", "toString", "__proto__"]) {
-      assert.throws(() => new PolicyEngine(ConfigSchema.parse({}), logger, profile), ConfigError);
-    }
   });
 
   it("allows only now_playing as a read-only action", () => {

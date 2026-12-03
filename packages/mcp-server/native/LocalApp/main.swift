@@ -250,7 +250,8 @@ struct ApprovalView: View {
             Text("Client name (unverified): \(request.clientName)")
             Text("Client ID: \(request.clientId)").textSelection(.enabled)
             Text("Redirect: \(request.redirectUri)").textSelection(.enabled)
-            Text("Access lasts for this session, up to one hour. All apps start off.")
+            Text("Approval lasts up to 24 hours; access tokens last up to one hour.")
+            Text("One approval supports up to 8 sessions. All apps start off.")
             HStack {
                 Button("All allowed: read") { setAll("read") }
                 Button("All allowed: read/write") { setAll("readwrite") }

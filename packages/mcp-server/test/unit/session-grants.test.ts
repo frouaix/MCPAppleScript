@@ -4,7 +4,7 @@ import { SessionGrantStore } from "../../src/policy/session-grants.js";
 import { PolicyDeniedError } from "../../src/util/errors.js";
 
 describe("session bearer grants", () => {
-  it("binds a token to a bounded set of sessions and one resource", () => {
+  it("binds tokens to a bounded set of sessions within their approval family", () => {
     const store = new SessionGrantStore(() => 1000);
     const permissions = { notes: "read" as const };
     const first = store.issue({
@@ -34,6 +34,30 @@ describe("session bearer grants", () => {
     assert.throws(() => store.authorize(second.token, "http://127.0.0.1:9999/mcp", "session-two"));
   });
 
+  it("limits sessions across refreshed tokens in one approval", () => {
+    const store = new SessionGrantStore(() => 1000);
+    const original = store.issue({
+      clientId: "one",
+      resource: "local",
+      permissions: { notes: "read" },
+      expiresAt: 2000,
+      familyId: "approval",
+      familyExpiresAt: 5000,
+    });
+    const refreshed = store.issue({
+      clientId: "one",
+      resource: "local",
+      permissions: { notes: "read" },
+      expiresAt: 3000,
+      familyId: "approval",
+      familyExpiresAt: 5000,
+    });
+
+    for (let i = 0; i < 4; i++) store.bind(original.token, "local", `first-${i}`);
+    for (let i = 0; i < 4; i++) store.bind(refreshed.token, "local", `refreshed-${i}`);
+    assert.throws(() => store.bind(refreshed.token, "local", "ninth-session"), PolicyDeniedError);
+  });
+
   it("rejects expired, revoked and malformed tokens", () => {
     let now = 1000;
     const store = new SessionGrantStore(() => now);
@@ -54,6 +78,45 @@ describe("session bearer grants", () => {
     assert.throws(() => store.authorize(revoked.token, "local", "session"), PolicyDeniedError);
     assert.throws(() => store.bind("not-a-token", "local", "session"), PolicyDeniedError);
     assert.throws(() => store.issue({ ...input, expiresAt: now }));
+  });
+
+  it("allows a refreshed token from the same approval to continue its bound sessions", () => {
+    const store = new SessionGrantStore(() => 1000);
+    const first = store.issue({
+      clientId: "one",
+      resource: "local",
+      permissions: { notes: "read" },
+      expiresAt: 2000,
+      familyId: "approval",
+      familyExpiresAt: 5000,
+    });
+    store.bind(first.token, "local", "session");
+    const refreshed = store.issue({
+      clientId: "one",
+      resource: "local",
+      permissions: { notes: "read" },
+      expiresAt: 3000,
+      familyId: "approval",
+      familyExpiresAt: 5000,
+    });
+    assert.throws(() =>
+      store.issue({
+        clientId: "one",
+        resource: "local",
+        permissions: { notes: "readwrite" },
+        expiresAt: 3000,
+        familyId: "approval",
+        familyExpiresAt: 5000,
+      })
+    );
+
+    assert.deepEqual(store.authorize(refreshed.token, "local", "session"), { notes: "read" });
+    assert.equal(store.inspect(refreshed.token, "local").sessionExpiresAt, 5000);
+    assert.throws(() => store.authorize(refreshed.token, "local", "other"), PolicyDeniedError);
+
+    store.revokeFamily("approval");
+    assert.throws(() => store.authorize(first.token, "local", "session"), PolicyDeniedError);
+    assert.throws(() => store.authorize(refreshed.token, "local", "session"), PolicyDeniedError);
   });
 
   it("freezes issued permissions independently of caller mutations", () => {

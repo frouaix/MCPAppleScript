@@ -46,7 +46,7 @@ for (const client of [
 ]) {
   it(
     client.daemon
-      ? "documents mcpdo rejection when its helper and daemon reuse one token for two sessions"
+      ? "allows mcpdo's helper and daemon to share one token across two sessions"
       : "unmodified Inspector CLI completes OAuth discovery, PKCE, local approval, and tool discovery",
     { skip: !client.binary, timeout: 30_000 },
     async (context) => {
@@ -189,15 +189,14 @@ for (const client of [
       await navigation;
       assert.equal(decisions, 1);
       if (client.daemon) {
-        assert.equal(code, 3);
+        assert.equal(code, 0);
         assert.match(stdout + stderr, /Authorization complete/);
-        assert.match(stdout + stderr, /"code":"auth_required"/);
-        assert.match(stdout + stderr, /"message":"Unauthorized"/);
+        assert.doesNotMatch(stdout + stderr, /"code":"auth_required"/);
         assert.equal(bindingAttempts, 2);
         assert.equal(revocations, 0);
         const grants = service.grants.list();
         assert.equal(grants.length, 1);
-        assert.ok(grants[0]?.sessionId);
+        assert.equal(grants[0]?.sessionIds.length, 2);
         assert.equal(approvals.list().length, 0);
         return;
       }

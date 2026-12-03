@@ -45,9 +45,6 @@ export const ConfigSchema = z
   .object({
     defaultTimeoutMs: z.number().int().positive().default(12000),
     permissions: PermissionsSchema.default({}),
-    profiles: z
-      .record(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/), PermissionsSchema)
-      .default({}),
     safari: SafariConfigSchema.default({}),
     finder: FinderConfigSchema.default({}),
     logging: LoggingConfigSchema.default({}),

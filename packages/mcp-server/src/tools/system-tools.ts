@@ -29,14 +29,13 @@ export function registerSystemTools(deps: SystemToolDeps): void {
     "macos.get_permissions",
     server.tool(
       "macos.get_permissions",
-      "Inspect this instance's immutable effective app permissions and selected profile",
+      "Inspect this instance's immutable effective app permissions",
       { readOnlyHint: true },
       async () => ({
         content: [
           {
             type: "text",
             text: JSON.stringify({
-              profile: policy.profile ?? null,
               permissions: policy.getPermissions(),
             }),
           },
