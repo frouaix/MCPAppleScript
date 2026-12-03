@@ -21,7 +21,7 @@ pnpm build
   - `src/templates/` — AppleScript template builders
   - `src/exec/` — osascript and native helper execution
   - `native/MCPBridge/` — Swift native app integrations
-  - `src/policy/` — Immutable per-app grants and named profiles (stdio only)
+  - `src/policy/` — Per-app permission ceilings and session grants
 - `docs/` — Architecture and design documentation
 
 ## Running Tests

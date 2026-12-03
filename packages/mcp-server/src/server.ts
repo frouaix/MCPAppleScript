@@ -6,7 +6,7 @@ import { ExecutorOptions, runExecutor } from "./exec/executor.js";
 import { ExecutorRequest } from "./exec/types.js";
 import { Logger } from "./util/logging.js";
 import { randomUUID } from "node:crypto";
-import { ConfirmationManager, type ConfirmationService } from "./mode/confirmation.js";
+import type { ConfirmationService } from "./mode/confirmation.js";
 import {
   AppRegistry,
   NotesAdapter,
@@ -36,13 +36,13 @@ export interface ServerDeps {
   profile?: string;
   sessionGrant?: () => SessionGrant | undefined;
   executor?: typeof runExecutor;
-  confirmation?: ConfirmationService;
+  confirmation: ConfirmationService;
 }
 
 export function createServer(deps: ServerDeps): McpServer {
   const { config, logger, profile, sessionGrant, executor = runExecutor } = deps;
   const policy = new PolicyEngine(config, logger, profile, sessionGrant);
-  const confirmation = deps.confirmation ?? new ConfirmationManager();
+  const confirmation = deps.confirmation;
 
   // Build app registry with all supported adapters
   const appRegistry = new AppRegistry();
@@ -62,7 +62,7 @@ export function createServer(deps: ServerDeps): McpServer {
     {
       capabilities: { tools: {} },
       instructions: [
-        "Read and automate local macOS apps. Calendar and Reminders use EventKit; Contacts uses the Contacts framework; Photos uses PhotoKit. Other apps use AppleScript. Only profile-authorized tools and apps are advertised.",
+        "Read and automate local macOS apps. Calendar and Reminders use EventKit; Contacts uses the Contacts framework; Photos uses PhotoKit. Other apps use AppleScript. Only authorized tools and apps are advertised.",
         `Effective permissions: ${JSON.stringify(policy.getPermissions())}. Permissions cannot be changed through tools.`,
         policy.getPermissions().calendar !== "off"
           ? 'For schedules, appointments, or meetings use calendar.list_events. For tomorrow use day:"tomorrow"; for today use day:"today". These resolve dates on the Mac in its local time zone. Present event times in the returned local time zone. Use ISO timestamps with offsets for other ranges. Follow hasMore with offset pagination. EventKit includes recurring occurrences, but may expose fewer calendars than the Calendar app; disclose this limitation.'
@@ -137,9 +137,6 @@ export function createServer(deps: ServerDeps): McpServer {
   };
   registerCrudTools(toolDeps);
   registerAppReadTools(toolDeps);
-
-  // Attach the low-level server to the confirmation manager for elicitation
-  if (confirmation instanceof ConfirmationManager) confirmation.attachServer(server.server);
 
   logger.info("MCP server created", {
     version: VERSION,

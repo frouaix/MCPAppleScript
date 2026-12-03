@@ -6,8 +6,10 @@ import { Logger } from "../../src/util/logging.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { SessionGrantStore } from "../../src/policy/session-grants.js";
+import { WriteConfirmations } from "../../src/http/write-confirmations.js";
 
 const silentLogger = new Logger({ level: "error", redact: [] });
+const confirmation = new WriteConfirmations().forGrant("grant", "client", () => undefined);
 
 function makeDeps(): ServerDeps {
   const config = ConfigSchema.parse({
@@ -16,6 +18,7 @@ function makeDeps(): ServerDeps {
   return {
     config,
     logger: silentLogger,
+    confirmation,
   };
 }
 
@@ -37,6 +40,7 @@ describe("createServer", () => {
     const server = createServer({
       config: ConfigSchema.parse({ permissions: { default: "readwrite" } }),
       logger: silentLogger,
+      confirmation,
       sessionGrant: () => grants.authorize(token, "local", "session"),
     });
     const client = new Client({ name: "test", version: "1" });

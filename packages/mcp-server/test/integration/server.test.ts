@@ -1,53 +1,37 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { AppNameSchema, ConfigSchema } from "../../src/config/schema.js";
+import { httpFixture } from "./http-fixture.js";
 
-const serverPath = fileURLToPath(new URL("../../src/index.ts", import.meta.url));
-
-describe("MCP stdio profile isolation", () => {
-  let directory: string;
-  let configPath: string;
-  const clients: Client[] = [];
+describe("MCP HTTP session isolation", () => {
+  let fixture: Awaited<ReturnType<typeof httpFixture>>;
+  const config = ConfigSchema.parse({
+    permissions: { default: "readwrite", apps: { mail: "off", contacts: "read" } },
+    profiles: {
+      research: { apps: { notes: "read", music: "read" } },
+      private: { apps: { notes: "read", calendar: "read" } },
+      remindersRead: { apps: { reminders: "read" } },
+      contactsRead: { apps: { contacts: "read" } },
+      photosRead: { apps: { photos: "read" } },
+      disabled: {},
+      organizer: { default: "readwrite" },
+    },
+    logging: { level: "error" },
+  });
 
   async function connect(profile?: string): Promise<Client> {
-    const client = new Client({ name: "profile-test", version: "1" });
-    clients.push(client);
-    await client.connect(
-      new StdioClientTransport({
-        command: process.execPath,
-        args: ["--import", "tsx", serverPath, ...(profile ? ["--profile", profile] : [])],
-        env: { ...process.env, MACOS_APPS_MCP_CONFIG: configPath },
-        stderr: "pipe",
-      })
+    const requested = profile ? config.profiles[profile] : config.permissions;
+    if (!requested) throw new Error(`Unknown fixture grant: ${profile}`);
+    return fixture.connect(
+      Object.fromEntries(
+        AppNameSchema.options.map((app) => [app, requested.apps[app] ?? requested.default])
+      )
     );
-    return client;
   }
 
-  before(() => {
-    directory = mkdtempSync(join(tmpdir(), "mcp-profile-test-"));
-    configPath = join(directory, "config.json");
-    writeFileSync(
-      configPath,
-      JSON.stringify({
-        permissions: { default: "readwrite", apps: { mail: "off", contacts: "read" } },
-        profiles: {
-          research: { apps: { notes: "read", music: "read" } },
-          private: { apps: { notes: "read", calendar: "read" } },
-          remindersRead: { apps: { reminders: "read" } },
-          contactsRead: { apps: { contacts: "read" } },
-          photosRead: { apps: { photos: "read" } },
-          disabled: {},
-          organizer: { default: "readwrite" },
-        },
-        logging: { level: "error" },
-      })
-    );
+  before(async () => {
+    fixture = await httpFixture(config);
   });
 
   it("exposes PhotoKit reads without granting writes", async () => {
@@ -110,8 +94,7 @@ describe("MCP stdio profile isolation", () => {
   });
 
   after(async () => {
-    await Promise.all(clients.map((client) => client.close()));
-    rmSync(directory, { recursive: true, force: true });
+    await fixture.close();
   });
 
   it("advertises only authorized apps and read tools with task-oriented guidance", async () => {
@@ -240,7 +223,7 @@ describe("MCP stdio profile isolation", () => {
         arguments: { app: "calendar", id: "fixture", properties: { title: "fixture" } },
       });
       assert.equal(result.isError, true);
-      assert.match(JSON.stringify(result.content), /does not support it/);
+      assert.match(JSON.stringify(result.content), /confirmation was not granted/);
     }
   });
 
@@ -402,7 +385,7 @@ describe("MCP stdio profile isolation", () => {
       const grants = JSON.parse(first.text);
       assert.equal(grants.permissions.notes, expected);
       assert.equal(grants.permissions.mail, "off");
-      assert.equal(grants.profile, client === research ? "research" : "organizer");
+      assert.equal(grants.profile, null);
     }
 
     for (const name of ["app.list_containers", "app.list", "app.get", "app.search"]) {
@@ -451,7 +434,7 @@ describe("MCP stdio profile isolation", () => {
     );
   });
 
-  it("requires client confirmation for real destructive operations without executing them", async () => {
+  it("requires local confirmation for real destructive operations without executing them", async () => {
     const client = await connect("organizer");
     const result = await client.callTool({
       name: "app.delete",
@@ -459,7 +442,7 @@ describe("MCP stdio profile isolation", () => {
     });
     assert.equal(result.isError, true);
     assert.ok(Array.isArray(result.content));
-    assert.match(JSON.stringify(result.content), /does not support it/);
+    assert.match(JSON.stringify(result.content), /confirmation was not granted/);
   });
 
   it("does not allow forbidden methods even with the maximum grant", async () => {
@@ -506,27 +489,5 @@ describe("MCP stdio profile isolation", () => {
       const result = await client.callTool({ name, arguments: { ...args, dryRun: true } });
       assert.equal(result.isError, true);
     }
-  });
-
-  it("fails startup explicitly for unknown profiles, HTTP flags, and legacy config", () => {
-    for (const args of [["--profile", "missing"], ["--http"], ["--port", "3333"]]) {
-      const result = spawnSync(process.execPath, ["--import", "tsx", serverPath, ...args], {
-        env: { ...process.env, MACOS_APPS_MCP_CONFIG: configPath },
-        encoding: "utf8",
-        timeout: 5000,
-      });
-      assert.equal(result.status, 1);
-      assert.match(result.stderr, /Unknown permission profile|Unknown argument/);
-      assert.equal(result.stdout, "");
-    }
-    const legacyPath = join(directory, "legacy.json");
-    writeFileSync(legacyPath, JSON.stringify({ apps: { "com.apple.Notes": { enabled: true } } }));
-    const legacy = spawnSync(process.execPath, ["--import", "tsx", serverPath], {
-      env: { ...process.env, MACOS_APPS_MCP_CONFIG: legacyPath },
-      encoding: "utf8",
-      timeout: 5000,
-    });
-    assert.equal(legacy.status, 1);
-    assert.match(legacy.stderr, /Legacy config keys/);
   });
 });

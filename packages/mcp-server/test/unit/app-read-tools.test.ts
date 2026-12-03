@@ -15,7 +15,7 @@ import {
 import { ConfigSchema } from "../../src/config/schema.js";
 import { PolicyEngine } from "../../src/policy/policy.js";
 import { Logger } from "../../src/util/logging.js";
-import { ConfirmationManager } from "../../src/mode/confirmation.js";
+import { WriteConfirmations } from "../../src/http/write-confirmations.js";
 import { registerAppReadTools, resolveEventRange } from "../../src/tools/app-read-tools.js";
 
 describe("Calendar time ranges", () => {
@@ -124,7 +124,7 @@ describe("App-specific read dispatch", () => {
         }),
         new Logger({ level: "error", redact: [] })
       ),
-      confirmation: new ConfirmationManager(),
+      confirmation: new WriteConfirmations().forGrant("grant", "client", () => undefined),
       validationContext: {
         finderConfig: { allowedPaths: [] },
         safariConfig: { doJavaScript: false },

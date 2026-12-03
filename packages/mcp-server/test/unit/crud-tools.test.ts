@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import {
   AppRegistry,
   NotesAdapter,
@@ -13,7 +12,7 @@ import {
 import { ConfigSchema } from "../../src/config/schema.js";
 import { PolicyEngine } from "../../src/policy/policy.js";
 import { Logger } from "../../src/util/logging.js";
-import { ConfirmationManager } from "../../src/mode/confirmation.js";
+import { WriteConfirmations } from "../../src/http/write-confirmations.js";
 import { registerCrudTools } from "../../src/tools/crud-tools.js";
 
 describe("CRUD user confirmation boundary", () => {
@@ -24,20 +23,19 @@ describe("CRUD user confirmation boundary", () => {
   ] as const) {
     it(`does not execute ${name} if access is revoked during confirmation`, async () => {
       const server = new McpServer({ name: "test", version: "1" });
-      const client = new Client(
-        { name: "test", version: "1" },
-        { capabilities: { elicitation: { form: {} } } }
-      );
+      const client = new Client({ name: "test", version: "1" });
       let active = true;
-      client.setRequestHandler(ElicitRequestSchema, async () => {
+      const confirmations = new WriteConfirmations();
+      confirmations.onChange(() => {
+        const [request] = confirmations.list();
+        if (!request) return;
         active = false;
-        return { action: "accept", content: { confirm: true } };
+        confirmations.decide(request.id, true);
       });
       const registry = new AppRegistry();
       registry.register(new NotesAdapter());
       registry.register(new MailAdapter());
-      const confirmation = new ConfirmationManager();
-      confirmation.attachServer(server.server);
+      const confirmation = confirmations.forGrant("grant", "client", () => undefined);
       let executions = 0;
       registerCrudTools({
         server,
@@ -75,21 +73,20 @@ describe("CRUD user confirmation boundary", () => {
 
   it("rejects invalid Notes and Messages operations before confirmation or execution", async () => {
     const server = new McpServer({ name: "test", version: "1" });
-    const client = new Client(
-      { name: "test", version: "1" },
-      { capabilities: { elicitation: { form: {} } } }
-    );
+    const client = new Client({ name: "test", version: "1" });
     let prompts = 0;
     let executions = 0;
-    client.setRequestHandler(ElicitRequestSchema, async () => {
+    const confirmations = new WriteConfirmations();
+    confirmations.onChange(() => {
+      const [request] = confirmations.list();
+      if (!request) return;
       prompts++;
-      return { action: "accept", content: { confirm: true } };
+      confirmations.decide(request.id, true);
     });
     const registry = new AppRegistry();
     registry.register(new NotesAdapter());
     registry.register(new MessagesAdapter());
-    const confirmation = new ConfirmationManager();
-    confirmation.attachServer(server.server);
+    const confirmation = confirmations.forGrant("grant", "client", () => undefined);
     registerCrudTools({
       server,
       registerTool: () => {},
@@ -141,23 +138,22 @@ describe("CRUD user confirmation boundary", () => {
     }
   });
 
-  for (const decision of ["accept", "decline", "cancel"] as const) {
-    it(`executes consequential writes only after ${decision === "accept" ? "explicit acceptance" : `not ${decision}`}`, async () => {
+  for (const decision of ["accept", "decline"] as const) {
+    it(`executes consequential writes only after ${decision === "accept" ? "explicit acceptance" : "not decline"}`, async () => {
       const server = new McpServer({ name: "test", version: "1" });
-      const client = new Client(
-        { name: "test", version: "1" },
-        { capabilities: { elicitation: { form: {} } } }
-      );
+      const client = new Client({ name: "test", version: "1" });
       let prompts = 0;
-      client.setRequestHandler(ElicitRequestSchema, async () => {
+      const confirmations = new WriteConfirmations();
+      confirmations.onChange(() => {
+        const [request] = confirmations.list();
+        if (!request) return;
         prompts++;
-        return { action: decision, content: { confirm: true } };
+        confirmations.decide(request.id, decision === "accept");
       });
       const registry = new AppRegistry();
       registry.register(new NotesAdapter());
       registry.register(new MailAdapter());
-      const confirmation = new ConfirmationManager();
-      confirmation.attachServer(server.server);
+      const confirmation = confirmations.forGrant("grant", "client", () => undefined);
       let executions = 0;
       registerCrudTools({
         server,
