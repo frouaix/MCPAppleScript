@@ -9,13 +9,13 @@ export type ErrorCode =
   | "CONFIG_ERROR"
   | "UNKNOWN_ERROR";
 
-export class McpAppleScriptError extends Error {
+export class McpMacosAppsError extends Error {
   readonly code: ErrorCode;
   readonly details?: Record<string, unknown>;
 
   constructor(code: ErrorCode, message: string, details?: Record<string, unknown>) {
     super(message);
-    this.name = "McpAppleScriptError";
+    this.name = "McpMacosAppsError";
     this.code = code;
     this.details = details;
   }
@@ -29,21 +29,21 @@ export class McpAppleScriptError extends Error {
   }
 }
 
-export class PolicyDeniedError extends McpAppleScriptError {
+export class PolicyDeniedError extends McpMacosAppsError {
   constructor(message: string, details?: Record<string, unknown>) {
     super("POLICY_DENIED", message, details);
     this.name = "PolicyDeniedError";
   }
 }
 
-export class ExecutorError extends McpAppleScriptError {
+export class ExecutorError extends McpMacosAppsError {
   constructor(code: ErrorCode, message: string, details?: Record<string, unknown>) {
     super(code, message, details);
     this.name = "ExecutorError";
   }
 }
 
-export class ConfigError extends McpAppleScriptError {
+export class ConfigError extends McpMacosAppsError {
   constructor(message: string, details?: Record<string, unknown>) {
     super("CONFIG_ERROR", message, details);
     this.name = "ConfigError";

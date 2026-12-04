@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>MCPmacosApps</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.mcp-macos-apps.local-app</string>
+    <key>CFBundleName</key>
+    <string>MCPmacosApps</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Control apps only for locally approved MCP sessions.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Access calendars only for locally approved MCP sessions.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>Access reminders only for locally approved MCP sessions.</string>
+    <key>NSContactsUsageDescription</key>
+    <string>Access contacts only for locally approved MCP sessions.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>Access photos only for locally approved MCP sessions.</string>
+</dict>
+</plist>

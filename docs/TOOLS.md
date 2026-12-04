@@ -1,15 +1,14 @@
 # Tools and authorization
 
-The server exposes stdio only. Each process has immutable permissions selected at
-startup with `--profile NAME`, or the global maximum when no profile is selected.
-See [configuration and profile examples](../README.md#permissions-and-named-profiles).
+Each HTTP session has locally approved per-app permissions, limited by the configured
+ceiling. See [configuration](../README.md#setup).
 
 ## Tool set
 
 | Tool | Required access | Parameters beyond `app` and optional `dryRun` |
 |---|---|---|
-| `applescript.ping` | None | None; no `app` or `dryRun` |
-| `applescript.get_permissions` | None | None; reports `profile` (null if absent) and effective per-app `permissions` |
+| `macos.ping` | None | None; no `app` or `dryRun` |
+| `macos.get_permissions` | None | None; reports effective per-app `permissions` |
 | `app.list_containers` | `read` | None |
 | `app.list` | `read` | Optional `containerId`, `limit` (1-200), `offset`; Calendar requires `startDate` and `endDate` |
 | `app.get` | `read` | `id` |
@@ -27,7 +26,7 @@ Actions `send`, `move`, and `do_javascript` additionally require confirmation.
 Only tools usable with the instance's grants are listed. Generic `app` enums contain
 only apps with the required permission; unsupported adapter operations still fail
 explicitly. `app.action` is absent unless an app is readwrite or Music is readable.
-With every app off, only the two `applescript.*` inspection tools remain.
+With every app off, only the two `macos.*` inspection tools remain.
 Authorization is enforced on every invocation, not merely through tool visibility.
 A dry run still requires the same permission and adapter
 validation, but returns the generated script or native execution plan without
@@ -115,7 +114,7 @@ Invalid create fields and empty updates are rejected before confirmation or dry 
 
 Reminders use EventKit and require a separate macOS Reminders Full Access grant.
 The app attributed by macOS depends on the launcher. Full Access permits writes at
-the OS level even for an MCP read-only profile. Obtain EventKit IDs using
+the OS level even for an MCP read-only grant. Obtain EventKit IDs using
 `app.list_containers` and `app.list`. List and search return `total`, `offset`,
 `hasMore`, and `items`; search matches titles and honors `containerId` and `offset`.
 Create and update accept `name`, `body`, `priority` (0-9), `completed`, and `dueDate`
@@ -133,7 +132,7 @@ the Reminders app; compare results before treating them as exhaustive.
 ### Contacts
 
 Contacts requires its own macOS Contacts grant, which permits writes even for an MCP
-read-only profile. Search matches names, organizations, emails, and phone numbers.
+read-only grant. Search matches names, organizations, emails, and phone numbers.
 List and search return `total`, `offset`, `hasMore`, and `items`; get returns labeled
 `emails` and `phones`. Contact notes are not available without Apple's restricted entitlement.
 Create/update accept `firstName`, `lastName`, `organization`, `jobTitle`, `emails`, and
@@ -144,7 +143,7 @@ is a group ID from `app.list_containers`.
 ### Photos
 
 Photos uses PhotoKit and its own macOS Photos grant, which permits OS-level writes
-even for an MCP read-only profile. Limited access restricts visible results. List and
+even for an MCP read-only grant. Limited access restricts visible results. List and
 search return `total`, `offset`, `hasMore`, `limitedAccess`, and `items`, newest first.
 Each item has an ID, filename, date, dimensions, favorite status, and media type.
 Only regular albums are listed; smart and shared albums may not appear.
@@ -192,15 +191,15 @@ supports it. Bundle IDs are internal; configuration and tool inputs use short na
 3. Adapter validation applies additional restrictions, including Finder path allowlists
    and Safari JavaScript opt-in.
 4. The adapter maps to a known template.
-5. Updates, deletions, and `send`/`move`/`do_javascript` actions require MCP form
-   elicitation. Missing support, rejection, or cancellation prevents execution.
+5. Updates, deletions, and `send`/`move`/`do_javascript` actions require local app
+   confirmation. Rejection or cancellation prevents execution.
 6. Calendar, Reminders, Contacts, and Photos use the native helper; other apps use
    parameterized AppleScript via `osascript`. Each has an execution timeout.
 7. macOS independently enforces app access or Automation consent.
 
 Use `finder.allowedPaths` to restrict filesystem scope and `safari.doJavaScript` to
 opt into JavaScript. Neither option grants app access by itself.
-Logging level/redaction and `defaultTimeoutMs` are independent of profiles.
+Logging level/redaction and `defaultTimeoutMs` are independent of session grants.
 
 ## Template escaping
 

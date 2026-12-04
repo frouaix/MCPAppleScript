@@ -1,16 +1,10 @@
 {
-  "name": "@mcp-applescript/server",
+  "name": "@mcp-macos-apps/server",
   "version": "0.1.0",
-  "description": "MCP server for AppleScript automation",
+  "description": "MCP server for controlled access to macOS apps",
   "type": "module",
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
-  "bin": {
-    "mcp-applescript": "./dist/index.js"
-  },
   "scripts": {
-    "build": "tsc && bash native/build-mcp-bridge.sh",
-    "dev": "tsx watch src/index.ts",
+    "build": "rm -f dist/index.js dist/index.js.map dist/index.d.ts dist/index.d.ts.map dist/cli.js dist/cli.js.map dist/cli.d.ts dist/cli.d.ts.map && tsc && bash native/build-mcp-bridge.sh",
     "test": "npx tsx --test test/unit/*.test.ts",
     "test:unit": "npx tsx --test test/unit/*.test.ts",
     "test:integration": "npx tsx --test test/integration/*.test.ts",
@@ -22,16 +16,19 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.4",
+    "express": "^5.2.1",
     "zod": "^3.24.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.2",
+    "@types/express": "^5.0.6",
     "@types/node": "^20.17.10",
     "@typescript-eslint/eslint-plugin": "^8.19.1",
     "@typescript-eslint/parser": "^8.19.1",
     "esbuild": "^0.27.3",
     "eslint": "^9.17.0",
     "globals": "^17.3.0",
+    "postject": "1.0.0-alpha.6",
     "prettier": "^3.4.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"

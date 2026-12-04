@@ -13,9 +13,9 @@ export interface SystemToolDeps {
 export function registerSystemTools(deps: SystemToolDeps): void {
   const { server, registerTool, policy, appNames } = deps;
   registerTool(
-    "applescript.ping",
+    "macos.ping",
     server.tool(
-      "applescript.ping",
+      "macos.ping",
       "Check server health and supported apps",
       { readOnlyHint: true },
       async () => ({
@@ -26,17 +26,16 @@ export function registerSystemTools(deps: SystemToolDeps): void {
     )
   );
   registerTool(
-    "applescript.get_permissions",
+    "macos.get_permissions",
     server.tool(
-      "applescript.get_permissions",
-      "Inspect this instance's immutable effective app permissions and selected profile",
+      "macos.get_permissions",
+      "Inspect this instance's immutable effective app permissions",
       { readOnlyHint: true },
       async () => ({
         content: [
           {
             type: "text",
             text: JSON.stringify({
-              profile: policy.profile ?? null,
               permissions: policy.getPermissions(),
             }),
           },

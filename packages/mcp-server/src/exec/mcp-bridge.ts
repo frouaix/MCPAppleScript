@@ -52,6 +52,13 @@ export function isNativeOperation(request: ExecutorRequest): boolean {
   );
 }
 
+export function mcpBridgeExecutable(): string {
+  const appRoot = isSea()
+    ? dirname(process.execPath)
+    : fileURLToPath(new URL("../../dist", import.meta.url));
+  return join(appRoot, "MCPBridge.app", "Contents", "MacOS", "MCPBridge");
+}
+
 export async function runMCPBridge(request: ExecutorRequest): Promise<ExecutorResponse> {
   const operation = request.templateId;
   if (!operation || !operations.has(operation)) {
@@ -78,10 +85,7 @@ export async function runMCPBridge(request: ExecutorRequest): Promise<ExecutorRe
       stderr: "",
     };
   }
-  const appRoot = isSea()
-    ? dirname(process.execPath)
-    : fileURLToPath(new URL("../../dist", import.meta.url));
-  const executable = join(appRoot, "MCPBridge.app", "Contents", "MacOS", "MCPBridge");
+  const executable = mcpBridgeExecutable();
 
   return new Promise((resolve) => {
     const child = execFile(
@@ -107,6 +111,7 @@ export async function runMCPBridge(request: ExecutorRequest): Promise<ExecutorRe
           });
           return;
         }
+
         try {
           const result: unknown = JSON.parse(stdout);
           if (typeof result !== "object" || result === null)

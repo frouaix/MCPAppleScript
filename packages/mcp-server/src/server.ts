@@ -1,11 +1,12 @@
 import { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Config } from "./config/schema.js";
 import { PolicyEngine } from "./policy/policy.js";
-import { ExecutorOptions } from "./exec/executor.js";
+import type { SessionGrant } from "./policy/policy.js";
+import { ExecutorOptions, runExecutor } from "./exec/executor.js";
 import { ExecutorRequest } from "./exec/types.js";
 import { Logger } from "./util/logging.js";
 import { randomUUID } from "node:crypto";
-import { ConfirmationManager } from "./mode/confirmation.js";
+import type { ConfirmationService } from "./mode/confirmation.js";
 import {
   AppRegistry,
   NotesAdapter,
@@ -32,13 +33,15 @@ const VERSION = "0.2.0";
 export interface ServerDeps {
   config: Config;
   logger: Logger;
-  profile?: string;
+  sessionGrant?: () => SessionGrant | undefined;
+  executor?: typeof runExecutor;
+  confirmation: ConfirmationService;
 }
 
 export function createServer(deps: ServerDeps): McpServer {
-  const { config, logger, profile } = deps;
-  const policy = new PolicyEngine(config, logger, profile);
-  const confirmation = new ConfirmationManager();
+  const { config, logger, sessionGrant, executor = runExecutor } = deps;
+  const policy = new PolicyEngine(config, logger, sessionGrant);
+  const confirmation = deps.confirmation;
 
   // Build app registry with all supported adapters
   const appRegistry = new AppRegistry();
@@ -54,11 +57,11 @@ export function createServer(deps: ServerDeps): McpServer {
   appRegistry.register(new SafariAdapter());
 
   const server = new McpServer(
-    { name: "mcp-applescript", version: VERSION },
+    { name: "mcp-macos-apps", version: VERSION },
     {
       capabilities: { tools: {} },
       instructions: [
-        "Read and automate local macOS apps. Calendar and Reminders use EventKit; Contacts uses the Contacts framework; Photos uses PhotoKit. Other apps use AppleScript. Only profile-authorized tools and apps are advertised.",
+        "Read and automate local macOS apps. Calendar and Reminders use EventKit; Contacts uses the Contacts framework; Photos uses PhotoKit. Other apps use AppleScript. Only authorized tools and apps are advertised.",
         `Effective permissions: ${JSON.stringify(policy.getPermissions())}. Permissions cannot be changed through tools.`,
         policy.getPermissions().calendar !== "off"
           ? 'For schedules, appointments, or meetings use calendar.list_events. For tomorrow use day:"tomorrow"; for today use day:"today". These resolve dates on the Mac in its local time zone. Present event times in the returned local time zone. Use ISO timestamps with offsets for other ranges. Follow hasMore with offset pagination. EventKit includes recurring occurrences, but may expose fewer calendars than the Calendar app; disclose this limitation.'
@@ -92,8 +95,6 @@ export function createServer(deps: ServerDeps): McpServer {
 
   /** Execute an internal operation and return an MCP tool result. */
   const executeTemplate: ExecuteTemplateFn = async (templateId, bundleId, parameters, dryRun) => {
-    const { runExecutor } = await import("./exec/executor.js");
-
     const request: ExecutorRequest = {
       requestId: randomUUID(),
       bundleId,
@@ -103,7 +104,7 @@ export function createServer(deps: ServerDeps): McpServer {
       timeoutMs: config.defaultTimeoutMs,
       dryRun,
     };
-    const response = await runExecutor(request, executorOptions);
+    const response = await executor(request, executorOptions);
     if (!response.ok) {
       return {
         content: [{ type: "text", text: `Error: ${response.error.message}` }],
@@ -136,12 +137,8 @@ export function createServer(deps: ServerDeps): McpServer {
   registerCrudTools(toolDeps);
   registerAppReadTools(toolDeps);
 
-  // Attach the low-level server to the confirmation manager for elicitation
-  confirmation.attachServer(server.server);
-
   logger.info("MCP server created", {
     version: VERSION,
-    profile: profile ?? null,
     permissions: policy.getPermissions(),
     toolCount: registeredTools.size,
     apps: appNames,

@@ -1,6 +1,6 @@
 # Scenarios
 
-Interesting ways to use MCP-AppleScript with an AI assistant (e.g. GitHub Copilot, Claude) in everyday life and at work.
+Interesting ways to use MCPmacosApps with an AI assistant (e.g. GitHub Copilot, Claude) in everyday life and at work.
 
 ## Everyday Life
 

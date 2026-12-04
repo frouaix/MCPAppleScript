@@ -5,15 +5,15 @@ import { Config, ConfigSchema, DEFAULT_CONFIG } from "./schema.js";
 import { safeJsonParse } from "../util/json.js";
 import { ConfigError } from "../util/errors.js";
 
-const DEFAULT_CONFIG_PATH = join(homedir(), ".config", "applescript-mcp", "config.json");
-const CONFIG_ENV_VAR = "APPLESCRIPT_MCP_CONFIG";
+const DEFAULT_CONFIG_PATH = join(homedir(), ".config", "macos-apps-mcp", "config.json");
+const CONFIG_ENV_VAR = "MACOS_APPS_MCP_CONFIG";
 
 export function resolveConfigPath(): string | undefined {
   const envPath = process.env[CONFIG_ENV_VAR];
   if (envPath && envPath.length > 0) {
     const resolved = resolve(envPath);
     if (existsSync(resolved)) return resolved;
-    throw new ConfigError(`Config file not found at APPLESCRIPT_MCP_CONFIG path: ${envPath}`);
+    throw new ConfigError(`Config file not found at MACOS_APPS_MCP_CONFIG path: ${envPath}`);
   }
 
   if (existsSync(DEFAULT_CONFIG_PATH)) return DEFAULT_CONFIG_PATH;
@@ -36,12 +36,12 @@ export function loadConfig(): Config {
 
   const raw = loadConfigFromFile(configPath);
   if (raw && typeof raw === "object") {
-    const legacy = ["apps", "modes", "defaultMode", "runScript", "executorPath"].filter(
+    const legacy = ["apps", "modes", "defaultMode", "runScript", "executorPath", "profiles"].filter(
       (key) => key in raw
     );
     if (legacy.length > 0) {
       throw new ConfigError(
-        `Legacy config keys at ${configPath}: ${legacy.join(", ")}. Replace them with "permissions" and "profiles" using app names (e.g. notes), not bundle IDs. See README.md for migration.`
+        `Legacy config keys at ${configPath}: ${legacy.join(", ")}. Configure app access with "permissions" using app names (e.g. notes), not bundle IDs. See README.md for migration.`
       );
     }
   }

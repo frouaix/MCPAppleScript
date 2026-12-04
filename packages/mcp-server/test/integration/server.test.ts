@@ -1,53 +1,42 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { AppNameSchema, ConfigSchema } from "../../src/config/schema.js";
+import type { SessionGrant } from "../../src/policy/policy.js";
+import { httpFixture } from "./http-fixture.js";
 
-const serverPath = fileURLToPath(new URL("../../src/index.ts", import.meta.url));
+describe("MCP HTTP session isolation", () => {
+  let fixture: Awaited<ReturnType<typeof httpFixture>>;
+  const config = ConfigSchema.parse({
+    permissions: { default: "readwrite", apps: { mail: "off", contacts: "read" } },
+    logging: { level: "error" },
+  });
 
-describe("MCP stdio profile isolation", () => {
-  let directory: string;
-  let configPath: string;
-  const clients: Client[] = [];
+  const sessionGrants: Record<string, SessionGrant> = {
+    research: { notes: "read", music: "read" },
+    private: { notes: "read", calendar: "read" },
+    remindersRead: { reminders: "read" },
+    contactsRead: { contacts: "read" },
+    photosRead: { photos: "read" },
+    disabled: {},
+    organizer: Object.fromEntries(AppNameSchema.options.map((app) => [app, "readwrite" as const])),
+  };
 
-  async function connect(profile?: string): Promise<Client> {
-    const client = new Client({ name: "profile-test", version: "1" });
-    clients.push(client);
-    await client.connect(
-      new StdioClientTransport({
-        command: process.execPath,
-        args: ["--import", "tsx", serverPath, ...(profile ? ["--profile", profile] : [])],
-        env: { ...process.env, APPLESCRIPT_MCP_CONFIG: configPath },
-        stderr: "pipe",
-      })
-    );
-    return client;
+  async function connect(grantName?: string): Promise<Client> {
+    const permissions = grantName
+      ? sessionGrants[grantName]
+      : Object.fromEntries(
+          AppNameSchema.options.map((app) => [
+            app,
+            config.permissions.apps[app] ?? config.permissions.default,
+          ])
+        );
+    if (!permissions) throw new Error(`Unknown fixture grant: ${grantName}`);
+    return fixture.connect(permissions);
   }
 
-  before(() => {
-    directory = mkdtempSync(join(tmpdir(), "mcp-profile-test-"));
-    configPath = join(directory, "config.json");
-    writeFileSync(
-      configPath,
-      JSON.stringify({
-        permissions: { default: "readwrite", apps: { mail: "off", contacts: "read" } },
-        profiles: {
-          research: { apps: { notes: "read", music: "read" } },
-          private: { apps: { notes: "read", calendar: "read" } },
-          remindersRead: { apps: { reminders: "read" } },
-          contactsRead: { apps: { contacts: "read" } },
-          photosRead: { apps: { photos: "read" } },
-          disabled: {},
-          organizer: { default: "readwrite" },
-        },
-        logging: { level: "error" },
-      })
-    );
+  before(async () => {
+    fixture = await httpFixture(config);
   });
 
   it("exposes PhotoKit reads without granting writes", async () => {
@@ -77,8 +66,8 @@ describe("MCP stdio profile isolation", () => {
   it("advertises only system tools when all apps are off", async () => {
     const client = await connect("disabled");
     assert.deepEqual((await client.listTools()).tools.map((tool) => tool.name).sort(), [
-      "applescript.get_permissions",
-      "applescript.ping",
+      "macos.get_permissions",
+      "macos.ping",
     ]);
   });
 
@@ -110,13 +99,12 @@ describe("MCP stdio profile isolation", () => {
   });
 
   after(async () => {
-    await Promise.all(clients.map((client) => client.close()));
-    rmSync(directory, { recursive: true, force: true });
+    await fixture.close();
   });
 
   it("advertises only authorized apps and read tools with task-oriented guidance", async () => {
     const client = await connect("research");
-    assert.equal(client.getServerVersion()?.name, "mcp-applescript");
+    assert.equal(client.getServerVersion()?.name, "mcp-macos-apps");
     const { tools } = await client.listTools();
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
@@ -130,8 +118,8 @@ describe("MCP stdio profile isolation", () => {
         "notes.list_notes",
         "notes.search_notes",
         "notes.get_note",
-        "applescript.get_permissions",
-        "applescript.ping",
+        "macos.get_permissions",
+        "macos.ping",
       ].sort()
     );
     assert.match(client.getInstructions() ?? "", /notes.search_notes/);
@@ -142,7 +130,7 @@ describe("MCP stdio profile isolation", () => {
       enum: ["notes", "music"],
       description: "Authorized local apps: notes, music",
     });
-    const ping = await client.callTool({ name: "applescript.ping", arguments: {} });
+    const ping = await client.callTool({ name: "macos.ping", arguments: {} });
     assert.ok(!ping.isError);
   });
 
@@ -193,7 +181,7 @@ describe("MCP stdio profile isolation", () => {
     );
   });
 
-  it("uses EventKit for Calendar reads and writes while enforcing profile grants", async () => {
+  it("uses EventKit for Calendar reads and writes while enforcing session grants", async () => {
     const organizer = await connect("organizer");
     const research = await connect("private");
     const bounds = { startDate: "2026-11-23T00:00:00-08:00", endDate: "2026-11-24T00:00:00-08:00" };
@@ -240,7 +228,7 @@ describe("MCP stdio profile isolation", () => {
         arguments: { app: "calendar", id: "fixture", properties: { title: "fixture" } },
       });
       assert.equal(result.isError, true);
-      assert.match(JSON.stringify(result.content), /does not support it/);
+      assert.match(JSON.stringify(result.content), /confirmation was not granted/);
     }
   });
 
@@ -264,7 +252,7 @@ describe("MCP stdio profile isolation", () => {
     }
   });
 
-  it("uses EventKit for Reminders while enforcing read-only profiles", async () => {
+  it("uses EventKit for Reminders while enforcing read-only session grants", async () => {
     const organizer = await connect("organizer");
     const reader = await connect("remindersRead");
     const due = await reader.callTool({
@@ -319,7 +307,7 @@ describe("MCP stdio profile isolation", () => {
     }
   });
 
-  it("uses the Contacts framework and enforces read-only profiles", async () => {
+  it("uses the Contacts framework and enforces read-only session grants", async () => {
     const reader = await connect("contactsRead");
     const tools = await reader.listTools();
     assert.ok(tools.tools.some((tool) => tool.name === "contacts.search"));
@@ -395,14 +383,13 @@ describe("MCP stdio profile isolation", () => {
       [research, "read"],
       [organizer, "readwrite"],
     ] as const) {
-      const result = await client.callTool({ name: "applescript.get_permissions", arguments: {} });
+      const result = await client.callTool({ name: "macos.get_permissions", arguments: {} });
       assert.ok(Array.isArray(result.content));
       const first = result.content[0];
       assert.ok(first && first.type === "text");
       const grants = JSON.parse(first.text);
       assert.equal(grants.permissions.notes, expected);
       assert.equal(grants.permissions.mail, "off");
-      assert.equal(grants.profile, client === research ? "research" : "organizer");
     }
 
     for (const name of ["app.list_containers", "app.list", "app.get", "app.search"]) {
@@ -451,7 +438,7 @@ describe("MCP stdio profile isolation", () => {
     );
   });
 
-  it("requires client confirmation for real destructive operations without executing them", async () => {
+  it("requires local confirmation for real destructive operations without executing them", async () => {
     const client = await connect("organizer");
     const result = await client.callTool({
       name: "app.delete",
@@ -459,20 +446,19 @@ describe("MCP stdio profile isolation", () => {
     });
     assert.equal(result.isError, true);
     assert.ok(Array.isArray(result.content));
-    assert.match(JSON.stringify(result.content), /does not support it/);
+    assert.match(JSON.stringify(result.content), /confirmation was not granted/);
   });
 
   it("does not allow forbidden methods even with the maximum grant", async () => {
     const client = await connect();
     const inspection = await client.callTool({
-      name: "applescript.get_permissions",
+      name: "macos.get_permissions",
       arguments: {},
     });
     assert.ok(Array.isArray(inspection.content));
     const first = inspection.content[0];
     assert.ok(first && first.type === "text");
     const grants = JSON.parse(first.text);
-    assert.equal(grants.profile, null);
     assert.equal(grants.permissions.notes, "readwrite");
     assert.equal(grants.permissions.mail, "off");
     assert.equal(grants.permissions.contacts, "read");
@@ -486,17 +472,17 @@ describe("MCP stdio profile isolation", () => {
       true
     );
     for (const name of [
-      "applescript.set_mode",
-      "applescript.set_permissions",
-      "applescript.run_template",
-      "applescript.run_script",
+      "macos.set_mode",
+      "macos.set_permissions",
+      "macos.run_template",
+      "macos.run_script",
     ]) {
       const result = await client.callTool({ name, arguments: {} });
       assert.equal(result.isError, true, `${name} must not exist`);
     }
   });
 
-  it("preserves Finder and Safari restrictions under a readwrite profile", async () => {
+  it("preserves Finder and Safari restrictions under a readwrite session grant", async () => {
     const client = await connect("organizer");
     for (const [name, args] of [
       ["app.list_containers", { app: "finder" }],
@@ -506,27 +492,5 @@ describe("MCP stdio profile isolation", () => {
       const result = await client.callTool({ name, arguments: { ...args, dryRun: true } });
       assert.equal(result.isError, true);
     }
-  });
-
-  it("fails startup explicitly for unknown profiles, HTTP flags, and legacy config", () => {
-    for (const args of [["--profile", "missing"], ["--http"], ["--port", "3333"]]) {
-      const result = spawnSync(process.execPath, ["--import", "tsx", serverPath, ...args], {
-        env: { ...process.env, APPLESCRIPT_MCP_CONFIG: configPath },
-        encoding: "utf8",
-        timeout: 5000,
-      });
-      assert.equal(result.status, 1);
-      assert.match(result.stderr, /Unknown permission profile|Unknown argument/);
-      assert.equal(result.stdout, "");
-    }
-    const legacyPath = join(directory, "legacy.json");
-    writeFileSync(legacyPath, JSON.stringify({ apps: { "com.apple.Notes": { enabled: true } } }));
-    const legacy = spawnSync(process.execPath, ["--import", "tsx", serverPath], {
-      env: { ...process.env, APPLESCRIPT_MCP_CONFIG: legacyPath },
-      encoding: "utf8",
-      timeout: 5000,
-    });
-    assert.equal(legacy.status, 1);
-    assert.match(legacy.stderr, /Legacy config keys/);
   });
 });

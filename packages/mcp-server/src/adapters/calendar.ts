@@ -9,7 +9,7 @@ import {
   UnsupportedOperationError,
 } from "./types.js";
 import { z } from "zod";
-import { McpAppleScriptError } from "../util/errors.js";
+import { McpMacosAppsError } from "../util/errors.js";
 
 const eventTimestamp = z.string().datetime({ offset: true, precision: 0 });
 
@@ -41,7 +41,7 @@ function validateEventProperties(
         );
   const result = schema.safeParse(properties);
   if (!result.success) {
-    throw new McpAppleScriptError(
+    throw new McpMacosAppsError(
       "INVALID_REQUEST",
       `Invalid Calendar ${operation}: ${result.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join(", ")}`
     );
@@ -52,7 +52,7 @@ function validateEventProperties(
     endDate !== undefined &&
     Date.parse(endDate) <= Date.parse(startDate)
   ) {
-    throw new McpAppleScriptError("INVALID_REQUEST", "endDate must follow startDate.");
+    throw new McpMacosAppsError("INVALID_REQUEST", "endDate must follow startDate.");
   }
   return result.data;
 }

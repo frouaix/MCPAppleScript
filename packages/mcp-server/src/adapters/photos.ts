@@ -10,7 +10,7 @@ import {
 } from "./types.js";
 import { z } from "zod";
 import { isAbsolute } from "node:path";
-import { McpAppleScriptError } from "../util/errors.js";
+import { McpMacosAppsError } from "../util/errors.js";
 
 const albumProperties = z.object({ name: z.string().trim().min(1).max(500) }).strict();
 const importParameters = z
@@ -57,13 +57,12 @@ export class PhotosAdapter implements ResourceAdapter {
   }
 
   get(id: string) {
-    if (!id) throw new McpAppleScriptError("INVALID_REQUEST", "Photo ID is required.");
+    if (!id) throw new McpMacosAppsError("INVALID_REQUEST", "Photo ID is required.");
     return { templateId: "photos.get_item", parameters: { itemId: id } };
   }
 
   search(params: SearchParams) {
-    if (!params.query)
-      throw new McpAppleScriptError("INVALID_REQUEST", "Search query is required.");
+    if (!params.query) throw new McpMacosAppsError("INVALID_REQUEST", "Search query is required.");
     return {
       templateId: "photos.search_items",
       parameters: {
@@ -78,7 +77,7 @@ export class PhotosAdapter implements ResourceAdapter {
   create(params: CreateParams) {
     const parsed = albumProperties.safeParse(params.properties);
     if (!parsed.success)
-      throw new McpAppleScriptError("INVALID_REQUEST", `Invalid album: ${parsed.error.message}`);
+      throw new McpMacosAppsError("INVALID_REQUEST", `Invalid album: ${parsed.error.message}`);
     return {
       templateId: "photos.create_album",
       parameters: parsed.data,
@@ -100,7 +99,7 @@ export class PhotosAdapter implements ResourceAdapter {
     if (params.action === "import") {
       const parsed = importParameters.safeParse(params.parameters);
       if (!parsed.success)
-        throw new McpAppleScriptError("INVALID_REQUEST", `Invalid import: ${parsed.error.message}`);
+        throw new McpMacosAppsError("INVALID_REQUEST", `Invalid import: ${parsed.error.message}`);
       return { templateId: "photos.import", parameters: parsed.data };
     }
     throw new UnsupportedOperationError("photos", params.action);

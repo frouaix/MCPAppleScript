@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { McpAppleScriptError } from "../util/errors.js";
+import { McpMacosAppsError } from "../util/errors.js";
 
 export const timestamp = z
   .string()
@@ -22,16 +22,16 @@ export function resolveEventRange(
     start = new Date(input.startDate);
     end = new Date(input.endDate);
   } else {
-    throw new McpAppleScriptError(
+    throw new McpMacosAppsError(
       "INVALID_REQUEST",
       'Provide day ("today" or "tomorrow"), or both startDate and endDate, not both.'
     );
   }
   if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start) {
-    throw new McpAppleScriptError("INVALID_REQUEST", "endDate must be later than startDate.");
+    throw new McpMacosAppsError("INVALID_REQUEST", "endDate must be later than startDate.");
   }
   if (end.getTime() - start.getTime() > 3 * 366 * 24 * 60 * 60 * 1000) {
-    throw new McpAppleScriptError(
+    throw new McpMacosAppsError(
       "INVALID_REQUEST",
       "Calendar date ranges cannot exceed three years."
     );

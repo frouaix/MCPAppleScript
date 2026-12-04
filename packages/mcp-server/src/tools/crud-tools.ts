@@ -18,7 +18,7 @@ export interface CrudToolDeps {
   appRegistry: AppRegistry;
   policy: PolicyEngine;
   executeTemplate: ExecuteTemplateFn;
-  confirmation: import("../mode/confirmation.js").ConfirmationManager;
+  confirmation: import("../mode/confirmation.js").ConfirmationService;
   validationContext: ValidationContext;
 }
 
@@ -327,7 +327,7 @@ export function registerCrudTools(deps: CrudToolDeps): void {
         dryRun: dryRunParam,
       },
       { readOnlyHint: false, destructiveHint: true },
-      async ({ app, id, properties, dryRun }) => {
+      async ({ app, id, properties, dryRun }, extra) => {
         const adapter = appRegistry.getOrThrow(app);
         policy.assertAllowed({ toolName: "app.update", app });
 
@@ -348,12 +348,16 @@ export function registerCrudTools(deps: CrudToolDeps): void {
         if (!dryRun) {
           const confirmResult = await confirmation.requestConfirmation(
             "app.update",
-            JSON.stringify({ app, id, properties: validatedProperties })
+            JSON.stringify({ app, id, properties: validatedProperties }),
+            extra.signal,
+            extra.requestId
           );
           if (!confirmResult.confirmed) {
             return { content: [{ type: "text", text: confirmResult.message }], isError: true };
           }
         }
+        extra.signal.throwIfAborted();
+        policy.assertAllowed({ toolName: "app.update", app });
         return executeTemplate(templateId, adapter.info.bundleId, parameters, dryRun ?? false);
       }
     )
@@ -371,7 +375,7 @@ export function registerCrudTools(deps: CrudToolDeps): void {
         dryRun: dryRunParam,
       },
       { readOnlyHint: false, destructiveHint: true },
-      async ({ app, id, dryRun }) => {
+      async ({ app, id, dryRun }, extra) => {
         const adapter = appRegistry.getOrThrow(app);
         policy.assertAllowed({ toolName: "app.delete", app });
 
@@ -386,12 +390,16 @@ export function registerCrudTools(deps: CrudToolDeps): void {
         if (!dryRun) {
           const confirmResult = await confirmation.requestConfirmation(
             "app.delete",
-            `Delete ${adapter.info.itemType} "${id}" from ${adapter.info.displayName}`
+            JSON.stringify({ app, id, type: adapter.info.itemType, operation: "delete" }),
+            extra.signal,
+            extra.requestId
           );
           if (!confirmResult.confirmed) {
             return { content: [{ type: "text", text: confirmResult.message }], isError: true };
           }
         }
+        extra.signal.throwIfAborted();
+        policy.assertAllowed({ toolName: "app.delete", app });
         return executeTemplate(templateId, adapter.info.bundleId, parameters, dryRun ?? false);
       }
     )
@@ -413,7 +421,7 @@ export function registerCrudTools(deps: CrudToolDeps): void {
         dryRun: dryRunParam,
       },
       { readOnlyHint: false, destructiveHint: true },
-      async ({ app, action, parameters: actionParams, dryRun }) => {
+      async ({ app, action, parameters: actionParams, dryRun }, extra) => {
         const adapter = appRegistry.getOrThrow(app);
         policy.assertAllowed({ toolName: "app.action", app, action });
 
@@ -435,12 +443,16 @@ export function registerCrudTools(deps: CrudToolDeps): void {
         if (!dryRun && ["send", "move", "do_javascript"].includes(action)) {
           const confirmResult = await confirmation.requestConfirmation(
             "app.action",
-            JSON.stringify({ app, action, parameters })
+            JSON.stringify({ app, action, parameters }),
+            extra.signal,
+            extra.requestId
           );
           if (!confirmResult.confirmed) {
             return { content: [{ type: "text", text: confirmResult.message }], isError: true };
           }
         }
+        extra.signal.throwIfAborted();
+        policy.assertAllowed({ toolName: "app.action", app, action });
         return executeTemplate(templateId, adapter.info.bundleId, parameters, dryRun ?? false);
       }
     )

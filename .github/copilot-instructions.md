@@ -1,4 +1,4 @@
-# MCP-AppleScript — Copilot Instructions
+# MCPmacosApps — Copilot Instructions
 
 ## Build & Test Commands
 
@@ -6,28 +6,27 @@
 pnpm install                    # Install all dependencies
 pnpm build                      # Build TypeScript
 pnpm test:unit                  # TypeScript unit tests
-pnpm test:integration           # Stdio protocol tests; real-app reads require APPLESCRIPT_E2E=1
+pnpm test:integration           # HTTP protocol tests; real-app reads require MACOS_APPS_E2E=1
 pnpm lint                       # ESLint
 pnpm format                     # Prettier
 
 # Single test file
 cd packages/mcp-server && npx tsx --test test/unit/policy.test.ts
 
-# Standalone binary
-pnpm build:sea                  # Node.js SEA binary
-pnpm build:dmg                  # Package as .dmg
+# Local app
+bash scripts/build-local-app.sh
 ```
 
 ## Architecture
 
-TypeScript stdio server with subprocesses for macOS access:
+Local HTTP server with subprocesses for macOS access:
 
 ```
 MCP Client → TypeScript MCP Server → osascript → macOS Apps (via Apple Events)
                                   → Swift MCPBridge → native macOS frameworks
 ```
 
-**Transport**: stdio only. Select an immutable permission profile with `--profile NAME`.
+**Transport**: loopback HTTP with OAuth, per-session grants, and local approval.
 
 **Data flow for a tool call**: MCP request → Zod validation → per-app permission check → adapter validation → `ResourceAdapter` maps to `{templateId, parameters}` → user confirmation when required → MCPBridge or parameterized AppleScript → JSON result returned.
 
@@ -41,17 +40,16 @@ Apps that don't support an operation throw `UnsupportedOperationError`.
 
 ### Immutable Per-App Permissions
 
-`config.permissions` is the global ceiling. `config.profiles[NAME]` can only narrow it.
-Each has `default` (defaults to `off`) and `apps` keyed by short app names, not bundle IDs.
+`config.permissions` is the global ceiling; approved session grants can only narrow it.
+It has `default` (defaults to `off`) and `apps` keyed by short app names, not bundle IDs.
 
 - **off**: no app access (default)
 - **read**: list containers, list, get, search, Music `now_playing`
-- **readwrite**: read plus supported writes/actions; update/delete/send/move/JavaScript require form elicitation
+- **readwrite**: read plus supported writes/actions; update/delete/send/move/JavaScript require local confirmation
 
 Tools and app enums reflect effective grants; every call is authorized, including dry runs. No MCP tool changes
-permissions or executes arbitrary templates/scripts. `applescript.get_permissions`
-reports the selected profile and effective grants. Missing elicitation support blocks
-consequential writes; declined confirmation never falls back to model-visible tokens.
+permissions or executes arbitrary templates/scripts. `macos.get_permissions`
+reports effective grants. Declined confirmation blocks consequential writes.
 
 ## Executor
 
@@ -68,7 +66,7 @@ Error codes: `AUTOMATION_DENIED`, `APP_NOT_RUNNING`, `SCRIPT_ERROR`, `TIMEOUT`, 
 ### TypeScript
 - **Testing**: `node:test` (no external frameworks). Tests use `describe`/`it` with `node:assert/strict`.
 - **Validation**: All tool inputs validated with Zod schemas (max-length constraints enforced).
-- **Errors**: Use `McpAppleScriptError` with typed error codes. Subclasses: `PolicyDeniedError`, `ExecutorError`, `ConfigError`.
+- **Errors**: Use `McpMacosAppsError` with typed error codes. Subclasses: `PolicyDeniedError`, `ExecutorError`, `ConfigError`.
 - **Formatting**: Prettier — double quotes, semicolons, 100 char width, trailing commas `es5`.
 - **Module system**: ESM (`"type": "module"`), `.js` extensions in imports. Target ES2022, `Node16` module resolution.
 - **Strict TS**: `strict`, `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns`, `noUncheckedIndexedAccess`.

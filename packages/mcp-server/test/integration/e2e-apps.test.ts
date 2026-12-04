@@ -3,54 +3,34 @@
  */
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { homedir } from "node:os";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { AppNameSchema } from "../../src/config/schema.js";
+import { AppNameSchema, ConfigSchema } from "../../src/config/schema.js";
+import { httpFixture } from "./http-fixture.js";
 
-describe("E2E app reads", { skip: process.env.CI || process.env.APPLESCRIPT_E2E !== "1" }, () => {
-  let directory: string;
+describe("E2E app reads", { skip: process.env.CI || process.env.MACOS_APPS_E2E !== "1" }, () => {
+  let fixture: Awaited<ReturnType<typeof httpFixture>>;
   let client: Client;
 
   before(async () => {
-    directory = mkdtempSync(join(tmpdir(), "mcp-app-e2e-"));
-    const configPath = join(directory, "config.json");
-    writeFileSync(
-      configPath,
-      JSON.stringify({
+    fixture = await httpFixture(
+      ConfigSchema.parse({
         permissions: { default: "readwrite" },
-        profiles: { e2e: { default: "read" } },
         finder: { allowedPaths: [homedir()] },
         logging: { level: "error" },
       })
     );
-    client = new Client({ name: "app-e2e", version: "1" });
-    await client.connect(
-      new StdioClientTransport({
-        command: process.execPath,
-        args: [
-          "--import",
-          "tsx",
-          fileURLToPath(new URL("../../src/index.ts", import.meta.url)),
-          "--profile",
-          "e2e",
-        ],
-        env: { ...process.env, APPLESCRIPT_MCP_CONFIG: configPath },
-        stderr: "pipe",
-      })
+    client = await fixture.connect(
+      Object.fromEntries(AppNameSchema.options.map((app) => [app, "read"]))
     );
   });
 
   after(async () => {
-    await client?.close();
-    if (directory) rmSync(directory, { recursive: true, force: true });
+    await fixture?.close();
   });
 
   for (const app of AppNameSchema.options) {
-    it(`${app}: reads real containers through a read-only profile`, async () => {
+    it(`${app}: reads real containers through a read-only grant`, async () => {
       const result = await client.callTool({ name: "app.list_containers", arguments: { app } });
       assert.ok(
         !result.isError,
