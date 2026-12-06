@@ -23,8 +23,9 @@ helpers. It also inspected relevant tests, build configuration, and documentatio
   able to invoke it using existing macOS permissions, depending on TCC attribution.
   This was not verified and is not a confirmed vulnerability; same-user processes
   are already outside the documented HTTP security boundary.
-- Approval refresh tokens are not rotated and can be used until approval expiry,
-  at most 24 hours. An access token may serve up to eight concurrent sessions.
+- At the reviewed revision, approval refresh tokens were not rotated and could be used
+  for up to 24 hours. An access token could serve up to eight concurrent sessions.
+  See the README for the current approval lifetime and persistence behavior.
   These are documented design trade-offs, not confirmed vulnerabilities.
 - The reviewer did not run tests or exercise the packaged app. The user reported a
   satisfactory end-to-end write-permission test; revocation across sessions remains

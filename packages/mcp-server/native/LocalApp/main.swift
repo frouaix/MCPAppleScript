@@ -1,5 +1,81 @@
 import AppKit
+import Security
 import SwiftUI
+
+private enum ApprovalKeychain {
+    private static let service = "com.mcp-macos-apps.local-app.approvals"
+    private static let account = "approval-store-v1"
+    private static let maximumBytes = 60 * 1024
+
+    private static var query: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: false
+        ]
+    }
+
+    private static func marker() throws -> URL {
+        let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("MCPmacosApps", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        return directory.appendingPathComponent("approval-keychain-created")
+    }
+
+    static func load() throws -> [String: Any] {
+        SecKeychainSetUserInteractionAllowed(false)
+        var attributes = query
+        attributes[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(attributes as CFDictionary, &result)
+        if status == errSecItemNotFound {
+            let markerURL = try marker()
+            guard !FileManager.default.fileExists(atPath: markerURL.path) else {
+                throw failure("Approval item is missing. Restore it or reset approvals as described in the README.")
+            }
+            try Data("created".utf8).write(to: markerURL, options: [.atomic])
+            let empty: [String: Any] = ["version": 1, "approvals": []]
+            let data = try JSONSerialization.data(withJSONObject: empty)
+            var item = query
+            item[kSecValueData as String] = data
+            let added = SecItemAdd(item as CFDictionary, nil)
+            guard added == errSecSuccess else { throw failure("Could not create approval item (\(added)).") }
+            return empty
+        }
+        guard status == errSecSuccess else {
+            throw failure("Cannot read approval item (\(status)). Unlock the login Keychain and check app access.")
+        }
+        guard let data = result as? Data, data.count <= maximumBytes else {
+            throw failure("Approval item is invalid or too large.")
+        }
+        do {
+            guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw failure("Approval item is invalid or too large.")
+            }
+            return value
+        } catch {
+            throw failure("Approval item is invalid or too large.")
+        }
+    }
+
+    static func save(_ value: [String: Any]) throws {
+        SecKeychainSetUserInteractionAllowed(false)
+        let data = try JSONSerialization.data(withJSONObject: value)
+        guard data.count <= maximumBytes else { throw failure("Approval item is too large.") }
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        guard status == errSecSuccess else {
+            throw failure("Cannot save approval item (\(status)). Revocation may not survive restart.")
+        }
+    }
+
+    private static func failure(_ message: String) -> NSError {
+        NSError(domain: "MCPmacosApps.Keychain", code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Keychain: \(message)"])
+    }
+}
 
 struct Pending: Decodable, Identifiable {
     let id: String
@@ -100,6 +176,7 @@ final class Service: ObservableObject {
     private var timer: Timer?
     private var snapshotPending = false
     private var started = false
+    private var storageFailed = false
 
     // Clears all of this app's privacy grants, e.g. stale entries from a differently signed build.
     func resetPermissions() {
@@ -164,7 +241,10 @@ final class Service: ObservableObject {
             let result = child.terminationStatus
             Task { @MainActor in
                 self?.timer?.invalidate()
-                self?.status = "Local service stopped (exit \(result))."
+                if self?.status.hasPrefix("Keychain:") != true &&
+                    self?.status.hasPrefix("Approval storage") != true {
+                    self?.status = "Local service stopped (exit \(result))."
+                }
                 self?.snapshot = nil
             }
         }
@@ -186,7 +266,7 @@ final class Service: ObservableObject {
 
     func send(_ command: [String: Any]) {
         guard process.isRunning else {
-            status = "Local service is not running."
+            if !storageFailed { status = "Local service is not running." }
             return
         }
         do {
@@ -205,20 +285,29 @@ final class Service: ObservableObject {
             let line = Data(buffer[..<end])
             buffer.removeSubrange(...end)
             do {
+                if let request = try JSONSerialization.jsonObject(with: line) as? [String: Any],
+                   request["type"] as? String == "approval-storage" {
+                    handleStorage(request)
+                    continue
+                }
                 let reply = try JSONDecoder().decode(Reply.self, from: line)
                 if reply.type == "ready" {
                     status = "Running"
                     refresh()
+                } else if reply.type == "storage-error" {
+                    if !storageFailed { status = reply.error ?? "Approval storage failed." }
+                    storageFailed = true
                 } else if reply.id == "snapshot" {
                     snapshotPending = false
                     if let result = reply.result { snapshot = result }
-                    if let error = reply.error { status = error }
+                    if let error = reply.error, !storageFailed { status = error }
                 } else if reply.ok == false {
-                    status = reply.error ?? "The request failed."
+                    if !storageFailed { status = reply.error ?? "The request failed." }
                 } else {
-                    status = reply.message ?? "Running"
+                    if !storageFailed { status = reply.message ?? "Running" }
                     refresh()
                 }
+
             } catch {
                 status = "Invalid response from local service."
             }
@@ -226,6 +315,32 @@ final class Service: ObservableObject {
         if buffer.count > 1024 * 1024 {
             status = "Local service sent an oversized response."
             process.terminate()
+        }
+    }
+
+    private func handleStorage(_ request: [String: Any]) {
+        guard let id = request["id"] as? String, id.count <= 128,
+              let operation = request["operation"] as? String else {
+            status = "Invalid Keychain storage request."
+            process.terminate()
+            return
+        }
+        do {
+            var response: [String: Any] = ["id": id, "type": "storage-result", "ok": true]
+            if operation == "load" {
+                response["value"] = try ApprovalKeychain.load()
+            } else if operation == "save", let value = request["value"] as? [String: Any] {
+                try ApprovalKeychain.save(value)
+            } else {
+                throw NSError(domain: "MCPmacosApps.Keychain", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "Invalid Keychain storage request."])
+            }
+            send(response)
+        } catch {
+            storageFailed = true
+            status = "\(error.localizedDescription) Access stopped; restart after recovery."
+            send(["id": id, "type": "storage-result", "ok": false,
+                  "error": String(error.localizedDescription.prefix(512))])
         }
     }
 
@@ -241,6 +356,7 @@ struct ApprovalView: View {
     let ceiling: [String: String]
     @Environment(\.dismiss) private var dismiss
     @State private var permissions: [String: String] = [:]
+    @State private var durationHours = 24
     private let apps = ["calendar", "reminders", "contacts", "photos", "notes",
                         "messages", "mail", "safari"]
 
@@ -250,7 +366,12 @@ struct ApprovalView: View {
             Text("Client name (unverified): \(request.clientName)")
             Text("Client ID: \(request.clientId)").textSelection(.enabled)
             Text("Redirect: \(request.redirectUri)").textSelection(.enabled)
-            Text("Approval lasts up to 24 hours; access tokens last up to one hour.")
+            Picker("Approval duration", selection: $durationHours) {
+                Text("24 hours").tag(24)
+                Text("7 days").tag(168)
+                Text("30 days").tag(720)
+            }
+            Text("Access tokens last up to one hour. Approval persists until expiry or revocation.")
             Text("One approval supports up to 8 sessions. All apps start off.")
             HStack {
                 Button("All allowed: read") { setAll("read") }
@@ -280,7 +401,8 @@ struct ApprovalView: View {
                 Spacer()
                 Button("Approve session") {
                     service.send(["id": UUID().uuidString, "type": "decide",
-                                  "approvalId": request.id, "grant": permissions])
+                                  "approvalId": request.id, "grant": permissions,
+                                  "durationHours": durationHours])
                     dismiss()
                 }
             }

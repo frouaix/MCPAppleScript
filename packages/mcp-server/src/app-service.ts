@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { loadConfig } from "./config/config.js";
 import { ApprovalController } from "./http/approval-controller.js";
 import { ApprovalQueue } from "./http/approval-queue.js";
-import { attachControlChannel } from "./http/control-channel.js";
+import { createControlChannel } from "./http/control-channel.js";
 import { startLocalService } from "./http/local-service.js";
 import { Logger } from "./util/logging.js";
 import { startGateway } from "./http/gateway.js";
@@ -44,6 +44,8 @@ async function main(): Promise<void> {
   let service: Awaited<ReturnType<typeof startLocalService>> | undefined;
   let gateway: Awaited<ReturnType<typeof startGatewayProcess>> | undefined;
   let closing: Promise<void> | undefined;
+  let starting = true;
+  let stopRequested = false;
   const close = () => {
     closing ??= (async () => {
       await gateway?.close();
@@ -52,6 +54,19 @@ async function main(): Promise<void> {
     })();
     return closing;
   };
+  const channel = createControlChannel(process.stdin, process.stdout, (error) => {
+    if (error) {
+      logger.error("Local app control channel failed", { error: error.message });
+      process.exitCode = 1;
+    }
+    process.stdin.pause();
+    stopRequested = true;
+    if (starting) return;
+    void close().catch((closeError: unknown) => {
+      logger.error("Local service shutdown failed", { error: String(closeError) });
+      process.exitCode = 1;
+    });
+  });
   try {
     service = await startLocalService({
       config,
@@ -59,31 +74,38 @@ async function main(): Promise<void> {
       approvals,
       privateSocket: { path: socketPath, publicPort: 39147 },
       clientsFile: join(homedir(), "Library/Application Support/MCPmacosApps/oauth-clients.json"),
+      approvalStorage: channel.storage,
+      onApprovalStorageFailure: () =>
+        channel.report(
+          "Approval storage failed. Access has been stopped; revocation may not survive restart."
+        ),
     });
+    if (stopRequested) throw new Error("Local app disconnected during startup.");
     gateway = await startGatewayProcess(socketPath, 39147, () => {
       logger.error("HTTP gateway stopped unexpectedly; closing the backend.");
       process.exitCode = 1;
-      process.stdin.pause();
+      process.stdin.destroy();
+      stopRequested = true;
+      if (starting) return;
       void close().catch((error: unknown) => {
         logger.error("Local service shutdown failed", { error: String(error) });
       });
     });
+    if (stopRequested) throw new Error("Local app disconnected during startup.");
   } catch (error) {
-    await close();
+    channel.report(
+      "Approval storage or local service startup failed. Check Keychain access and the service log."
+    );
+    try {
+      await close();
+    } finally {
+      process.stdin.destroy();
+    }
     throw error;
   }
+  starting = false;
   const controller = new ApprovalController(service, approvals, config);
-  attachControlChannel(controller, process.stdin, process.stdout, (error) => {
-    if (error) {
-      logger.error("Local app control channel failed", { error: error.message });
-      process.exitCode = 1;
-    }
-    process.stdin.pause();
-    void close().catch((closeError: unknown) => {
-      logger.error("Local service shutdown failed", { error: String(closeError) });
-      process.exitCode = 1;
-    });
-  });
+  channel.start(controller);
 }
 
 main().catch((error: unknown) => {

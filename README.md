@@ -46,10 +46,21 @@ The app asks for separate local confirmation for updates, deletions, and actions
 `send`, `move`, or `do_javascript`. Other supported writes require `readwrite` without
 an additional prompt. Dry runs require permission but do not access app data.
 
-Approvals last up to 24 hours; access tokens last up to one hour and can support eight
-concurrent sessions. Refresh tokens are not rotated. Client registrations persist,
-but approvals and tokens do not survive an app restart. If Copilot remains on
-**Authenticating…** despite working tools, restart Copilot.
+Choose an approval duration of 24 hours, 7 days, or 30 days. Approval records and
+refresh-token hashes are stored in the app's local Keychain item; access tokens and
+sessions are not. After a restart, the client must reconnect and refresh; some clients
+may require manual reconnection. Access tokens last up to one hour and support eight
+concurrent sessions. Refresh tokens are not rotated: a stolen token can be used until
+approval expiry or revocation. A restored Keychain backup may restore old approvals.
+
+The login Keychain must be unlocked and accessible to the signed app. If its approval
+item is missing, invalid, or inaccessible, the app fails closed rather than silently
+discarding approvals. A failed revocation is not durable and may return after restart.
+To intentionally reset **all** approvals, quit the app, unlock the login Keychain,
+delete its `com.mcp-macos-apps.local-app.approvals` item in Keychain Access if present,
+then delete `~/Library/Application Support/MCPmacosApps/approval-keychain-created`
+and restart the app. Clients must obtain new approvals.
+If Copilot remains on **Authenticating…** despite working tools, restart Copilot.
 Service logs: `~/Library/Logs/MCPmacosApps/service.log`.
 
 macOS Automation, Calendar, Reminders, Contacts, and Photos permissions are separate

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtemp, rmdir, unlink, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -20,7 +20,7 @@ it(
     const config = join(directory, "config.json");
     await writeFile(config, JSON.stringify({ permissions: { default: "off" } }));
     const child = spawn(binary, [], {
-      env: { ...process.env, MACOS_APPS_MCP_CONFIG: config },
+      env: { ...process.env, HOME: directory, MACOS_APPS_MCP_CONFIG: config },
       stdio: ["pipe", "pipe", "pipe"],
     });
     let stderr = "";
@@ -35,8 +35,7 @@ it(
     context.after(async () => {
       if (child.exitCode === null && child.signalCode === null) child.kill();
       await stopped;
-      await unlink(config);
-      await rmdir(directory);
+      await rm(directory, { recursive: true, force: true });
     });
     const replies = new Map<string, (reply: Record<string, unknown>) => void>();
     let ready: () => void = () => {};
@@ -44,10 +43,21 @@ it(
       ready = resolve;
     });
     const lines = createInterface({ input: child.stdout });
+    let approvalData: unknown = { version: 1, approvals: [] };
     lines.on("line", (line) => {
       const reply = JSON.parse(line) as Record<string, unknown>;
       if (reply.type === "ready") ready();
-      else if (typeof reply.id === "string") {
+      else if (reply.type === "approval-storage") {
+        if (reply.operation === "save") approvalData = reply.value;
+        child.stdin.write(
+          JSON.stringify({
+            id: reply.id,
+            type: "storage-result",
+            ok: true,
+            ...(reply.operation === "load" ? { value: approvalData } : {}),
+          }) + "\n"
+        );
+      } else if (typeof reply.id === "string") {
         replies.get(reply.id)?.(reply);
         replies.delete(reply.id);
       }
@@ -72,8 +82,21 @@ it(
     const resource = new URL(state.resource);
     assert.equal((await fetch(resource)).status, 401);
     const duplicate = spawn(binary, [], {
-      env: { ...process.env, MACOS_APPS_MCP_CONFIG: config },
-      stdio: ["ignore", "ignore", "pipe"],
+      env: { ...process.env, HOME: directory, MACOS_APPS_MCP_CONFIG: config },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    createInterface({ input: duplicate.stdout }).on("line", (line) => {
+      const request = JSON.parse(line) as Record<string, unknown>;
+      if (request.type === "approval-storage") {
+        duplicate.stdin.write(
+          JSON.stringify({
+            id: request.id,
+            type: "storage-result",
+            ok: true,
+            value: approvalData,
+          }) + "\n"
+        );
+      }
     });
     context.after(() => {
       if (duplicate.exitCode === null && duplicate.signalCode === null) duplicate.kill();
@@ -119,7 +142,7 @@ it(
       approvalId = (reply.result as { pending: { id: string }[] }).pending[0]?.id;
     }
     assert.ok(approvalId);
-    const decision = await send({ type: "decide", approvalId, grant: {} });
+    const decision = await send({ type: "decide", approvalId, grant: {}, durationHours: 24 });
     assert.equal(decision.ok, true);
     const approved = await authorization;
     assert.equal(approved.status, 302);
@@ -159,5 +182,39 @@ it(
     child.stdin.end();
     assert.equal(await stopped, 0, stderr);
     await assert.rejects(fetch(resource));
+  }
+);
+
+it(
+  "stops when the controlling app disconnects during storage initialization",
+  { skip: !binary, timeout: 10_000 },
+  async (context) => {
+    assert.ok(binary);
+    const directory = await mkdtemp(join(tmpdir(), "mcp-app-startup-test-"));
+    const config = join(directory, "config.json");
+    await writeFile(config, JSON.stringify({ permissions: { default: "off" } }));
+    const child = spawn(binary, [], {
+      env: { ...process.env, HOME: directory, MACOS_APPS_MCP_CONFIG: config },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const stopped = new Promise<number | null>((resolve, reject) => {
+      child.once("exit", resolve);
+      child.once("error", reject);
+    });
+    context.after(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await stopped;
+      await rm(directory, { recursive: true, force: true });
+    });
+    child.stderr.resume();
+    const requested = new Promise<void>((resolve) => {
+      createInterface({ input: child.stdout }).on("line", (line) => {
+        const request = JSON.parse(line) as Record<string, unknown>;
+        if (request.type === "approval-storage") resolve();
+      });
+    });
+    await requested;
+    child.stdin.end();
+    assert.notEqual(await stopped, 0);
   }
 );
