@@ -68,6 +68,17 @@ async function main(): Promise<void> {
     });
   });
   try {
+    gateway = await startGatewayProcess(socketPath, 39147, () => {
+      logger.error("HTTP gateway stopped unexpectedly; closing the backend.");
+      process.exitCode = 1;
+      process.stdin.destroy();
+      stopRequested = true;
+      if (starting) return;
+      void close().catch((error: unknown) => {
+        logger.error("Local service shutdown failed", { error: String(error) });
+      });
+    });
+    if (stopRequested) throw new Error("Local app disconnected during startup.");
     service = await startLocalService({
       config,
       logger,
@@ -79,17 +90,6 @@ async function main(): Promise<void> {
         channel.report(
           "Approval storage failed. Access has been stopped; revocation may not survive restart."
         ),
-    });
-    if (stopRequested) throw new Error("Local app disconnected during startup.");
-    gateway = await startGatewayProcess(socketPath, 39147, () => {
-      logger.error("HTTP gateway stopped unexpectedly; closing the backend.");
-      process.exitCode = 1;
-      process.stdin.destroy();
-      stopRequested = true;
-      if (starting) return;
-      void close().catch((error: unknown) => {
-        logger.error("Local service shutdown failed", { error: String(error) });
-      });
     });
     if (stopRequested) throw new Error("Local app disconnected during startup.");
   } catch (error) {

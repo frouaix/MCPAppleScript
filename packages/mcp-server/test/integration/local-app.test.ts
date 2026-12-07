@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -182,6 +182,140 @@ it(
     child.stdin.end();
     assert.equal(await stopped, 0, stderr);
     await assert.rejects(fetch(resource));
+  }
+);
+
+it(
+  "does not let a duplicate startup modify live or expired approvals",
+  { skip: !binary, timeout: 30_000 },
+  async (context) => {
+    assert.ok(binary);
+    const directory = await mkdtemp(join(tmpdir(), "mcp-app-duplicate-test-"));
+    const config = join(directory, "config.json");
+    const clientsDirectory = join(directory, "Library/Application Support/MCPmacosApps");
+    await mkdir(clientsDirectory, { recursive: true });
+    await writeFile(config, JSON.stringify({ permissions: { default: "off" } }));
+    const clientId = randomBytes(24).toString("base64url");
+    const refreshToken = randomBytes(32).toString("base64url");
+    const expiry = Date.now() + 10_000;
+    const resource = `http://127.0.0.1:${process.env.MACOS_APPS_TEST_PORT ?? "39147"}/mcp`;
+    await writeFile(
+      join(clientsDirectory, "oauth-clients.json"),
+      JSON.stringify([
+        {
+          client_id: clientId,
+          client_id_issued_at: Math.floor(Date.now() / 1000),
+          client_name: "Synthetic client",
+          redirect_uris: ["http://127.0.0.1:49154/callback"],
+          token_endpoint_auth_method: "none",
+        },
+      ])
+    );
+    let approvalData = {
+      version: 1,
+      approvals: [expiry, expiry + 86_400_000].map((expiresAt, index) => ({
+        digest: createHash("sha256")
+          .update(index === 0 ? randomBytes(32) : refreshToken)
+          .digest("hex"),
+        id: randomBytes(16).toString("base64url"),
+        clientId,
+        resource,
+        permissions: {},
+        expiresAt,
+      })),
+    };
+    const child = spawn(binary, [], {
+      env: { ...process.env, HOME: directory, MACOS_APPS_MCP_CONFIG: config },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const stopped = new Promise<number | null>((resolve, reject) => {
+      child.once("exit", resolve);
+      child.once("error", reject);
+    });
+    context.after(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await stopped;
+      await rm(directory, { recursive: true, force: true });
+    });
+    child.stderr.resume();
+    const started = new Promise<void>((resolve) => {
+      createInterface({ input: child.stdout }).on("line", (line) => {
+        const request = JSON.parse(line) as Record<string, unknown>;
+        if (request.type === "ready") resolve();
+        if (request.type !== "approval-storage") return;
+        if (request.operation === "save") approvalData = request.value as typeof approvalData;
+        child.stdin.write(
+          JSON.stringify({
+            id: request.id,
+            type: "storage-result",
+            ok: true,
+            ...(request.operation === "load" ? { value: approvalData } : {}),
+          }) + "\n"
+        );
+      });
+    });
+    await Promise.race([
+      started,
+      stopped.then((code) => {
+        throw new Error(`Service exited before startup: ${code}`);
+      }),
+    ]);
+    assert.equal(approvalData.approvals.length, 2);
+    const refresh = () =>
+      fetch(new URL("/token", resource), {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          client_id: clientId,
+          refresh_token: refreshToken,
+          resource,
+        }),
+      });
+    const initial = await refresh();
+    assert.equal(initial.status, 200);
+    const token = (await initial.json()).access_token;
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, expiry - Date.now() + 50)));
+    const duplicate = spawn(binary, [], {
+      env: { ...process.env, HOME: directory, MACOS_APPS_MCP_CONFIG: config },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    context.after(() => {
+      if (duplicate.exitCode === null && duplicate.signalCode === null) duplicate.kill();
+    });
+    duplicate.stderr.resume();
+    let storageRequests = 0;
+    createInterface({ input: duplicate.stdout }).on("line", (line) => {
+      const request = JSON.parse(line) as Record<string, unknown>;
+      if (request.type !== "approval-storage") return;
+      storageRequests++;
+      if (request.operation === "save") approvalData = request.value as typeof approvalData;
+      duplicate.stdin.write(
+        JSON.stringify({
+          id: request.id,
+          type: "storage-result",
+          ok: true,
+          ...(request.operation === "load" ? { value: approvalData } : {}),
+        }) + "\n"
+      );
+    });
+    const duplicateExit = await new Promise<number | null>((resolve, reject) => {
+      duplicate.once("exit", resolve);
+      duplicate.once("error", reject);
+    });
+    assert.equal(duplicateExit, 1);
+    assert.equal(storageRequests, 0);
+    assert.equal(approvalData.approvals.length, 2);
+    assert.notEqual(
+      (
+        await fetch(resource, {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+      ).status,
+      401
+    );
+    assert.equal((await refresh()).status, 200);
+    assert.equal(approvalData.approvals.length, 1);
   }
 );
 

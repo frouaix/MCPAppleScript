@@ -309,11 +309,7 @@ export class LocalOAuthProvider implements OAuthServerProvider {
       }
       await this.checkStorage();
       await this.ensureClientsSaved?.();
-      this.pruneApprovals();
-      if (this.approvals.size >= MAX_APPROVALS) {
-        const oldest = this.approvals.keys().next().value;
-        if (oldest !== undefined) this.removeApproval(oldest);
-      }
+      if (this.pruneApprovals()) await this.persistApprovals();
       const refreshToken = randomBytes(32).toString("base64url");
       const approval: Approval = {
         id: randomBytes(16).toString("base64url"),
@@ -322,9 +318,14 @@ export class LocalOAuthProvider implements OAuthServerProvider {
         expiresAt: this.now() + record.durationHours * 60 * 60_000,
         grantIds: [],
       };
+      const grant = this.issueGrant(approval);
+      if (this.approvals.size >= MAX_APPROVALS) {
+        const oldest = this.approvals.keys().next().value;
+        if (oldest !== undefined) this.removeApproval(oldest);
+      }
       this.approvals.set(hash(refreshToken), approval);
       await this.persistApprovals();
-      return { ...this.issueGrant(approval), refresh_token: refreshToken };
+      return { ...grant, refresh_token: refreshToken };
     }).finally(() => this.releaseClient(client.client_id));
   }
 
