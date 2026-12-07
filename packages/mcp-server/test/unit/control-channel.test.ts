@@ -4,11 +4,43 @@ import assert from "node:assert/strict";
 import { ConfigSchema } from "../../src/config/schema.js";
 import { ApprovalController } from "../../src/http/approval-controller.js";
 import { ApprovalQueue } from "../../src/http/approval-queue.js";
-import { attachControlChannel } from "../../src/http/control-channel.js";
+import { attachControlChannel, createControlChannel } from "../../src/http/control-channel.js";
 import { startLocalService } from "../../src/http/local-service.js";
 import { Logger } from "../../src/util/logging.js";
 
 describe("private app control channel", () => {
+  it("requests storage during startup and rejects pending operations on disconnect", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let text = "";
+    output.setEncoding("utf8");
+    output.on("data", (chunk: string) => {
+      text += chunk;
+    });
+    let stopped = false;
+    const channel = createControlChannel(input, output, () => {
+      stopped = true;
+    });
+    const loading = channel.storage.load();
+    const request = JSON.parse(text.trim());
+    assert.equal(request.type, "approval-storage");
+    assert.equal(request.operation, "load");
+    input.write(
+      `${JSON.stringify({
+        type: "storage-result",
+        id: request.id,
+        ok: true,
+        value: { version: 1, approvals: [] },
+      })}\n`
+    );
+    assert.deepEqual(await loading, { version: 1, approvals: [] });
+
+    const saving = channel.storage.save({ version: 1, approvals: [] });
+    input.end();
+    await assert.rejects(saving, /connection closed/);
+    assert.equal(stopped, true);
+  });
+
   it("only exposes structured approvals and stops when the app disconnects", async (t) => {
     const config = ConfigSchema.parse({ permissions: { apps: { notes: "read" } } });
     const approvals = new ApprovalQueue();
@@ -47,9 +79,9 @@ describe("private app control channel", () => {
       assert.ok(pending);
       input.write(`${JSON.stringify({ id: "1", type: "snapshot" })}\n`);
       input.write(
-        `${JSON.stringify({ id: "2", type: "decide", approvalId: pending.id, grant: { notes: "read" } })}\n`
+        `${JSON.stringify({ id: "2", type: "decide", approvalId: pending.id, grant: { notes: "read" }, durationHours: 24 })}\n`
       );
-      assert.deepEqual(await approval, { notes: "read" });
+      assert.deepEqual(await approval, { permissions: { notes: "read" }, durationHours: 24 });
       const messages = text
         .trim()
         .split("\n")

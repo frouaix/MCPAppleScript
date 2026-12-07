@@ -5,6 +5,7 @@ import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/share
 import { LocalOAuthProvider } from "../../src/http/oauth-provider.js";
 import { SessionGrantStore } from "../../src/policy/session-grants.js";
 import type { SessionGrant } from "../../src/policy/policy.js";
+import type { ApprovalDocument, ApprovalStorage } from "../../src/http/approval-store.js";
 
 const resource = new URL("http://127.0.0.1:12345/mcp");
 const redirectUri = "http://127.0.0.1:12346/callback";
@@ -13,7 +14,15 @@ const challenge = createHash("sha256").update(verifier).digest("base64url");
 
 function setup(approve: () => Promise<SessionGrant | undefined>, now: () => number = Date.now) {
   const grants = new SessionGrantStore(now);
-  const provider = new LocalOAuthProvider(resource, grants, approve, now);
+  const provider = new LocalOAuthProvider(
+    resource,
+    grants,
+    async () => {
+      const permissions = await approve();
+      return permissions && { permissions, durationHours: 24 };
+    },
+    now
+  );
   return { provider, grants };
 }
 
@@ -209,7 +218,7 @@ describe("local OAuth grants", () => {
     const [approval] = provider.listApprovals();
     assert.ok(approval);
     assert.deepEqual(approval.permissions, { notes: "read" });
-    assert.equal(provider.revokeApproval(approval.id), true);
+    assert.equal(await provider.revokeApproval(approval.id), true);
     await assert.rejects(provider.verifyAccessToken(second.access_token));
     await assert.rejects(provider.verifyAccessToken(third.access_token));
     await assert.rejects(provider.exchangeRefreshToken(client, refreshToken));
@@ -270,5 +279,378 @@ describe("LocalOAuthProvider client persistence", () => {
     );
     assert.deepEqual(await restored.clientsStore.getClient(client.client_id), client);
     assert.equal(await restored.clientsStore.getClient("B".repeat(32)), undefined);
+  });
+
+  describe("persistent approval lifecycle", () => {
+    for (const durationHours of [24, 168, 720] as const) {
+      it(`restores a ${durationHours}-hour approval without restoring access tokens`, async () => {
+        let time = 1_000_000;
+        let document: ApprovalDocument = { version: 1, approvals: [] };
+        let clients: OAuthClientInformationFull[] = [];
+        const storage: ApprovalStorage = {
+          load: async () => structuredClone(document),
+          save: async (value) => {
+            document = structuredClone(value);
+          },
+        };
+        const createProvider = (savedClients: OAuthClientInformationFull[]) =>
+          new LocalOAuthProvider(
+            resource,
+            new SessionGrantStore(() => time),
+            async () => ({ permissions: { notes: "read" }, durationHours }),
+            () => time,
+            {
+              storage,
+              savedClients,
+              saveClients: (value) => {
+                clients = value;
+              },
+            }
+          );
+        const original = createProvider([]);
+        await original.restoreApprovals();
+        const client = await register(original);
+        const tokens = await original.exchangeAuthorizationCode(
+          client,
+          await authorize(original, client),
+          verifier,
+          redirectUri,
+          resource
+        );
+        assert.equal(document.approvals[0]?.expiresAt, time + durationHours * 3_600_000);
+        assert.ok(!JSON.stringify(document).includes(tokens.refresh_token ?? "missing"));
+        assert.ok(!JSON.stringify(document).includes(tokens.access_token));
+
+        time += 60_000;
+        const restored = createProvider(clients);
+        await restored.restoreApprovals();
+        await assert.rejects(restored.verifyAccessToken(tokens.access_token));
+        const renewed = await restored.exchangeRefreshToken(
+          client,
+          tokens.refresh_token ?? "",
+          [],
+          resource
+        );
+        await restored.verifyAccessToken(renewed.access_token);
+        assert.equal(restored.listApprovals()[0]?.expiresAt, 1_000_000 + durationHours * 3_600_000);
+        assert.equal(await restored.revokeApproval(restored.listApprovals()[0]?.id ?? ""), true);
+        const afterRevoke = createProvider(clients);
+        await afterRevoke.restoreApprovals();
+        await assert.rejects(afterRevoke.exchangeRefreshToken(client, tokens.refresh_token ?? ""));
+      });
+    }
+
+    it("fails closed when durable revocation cannot be saved", async () => {
+      let document: ApprovalDocument = { version: 1, approvals: [] };
+      let failSave = false;
+      const storage: ApprovalStorage = {
+        load: async () => structuredClone(document),
+        save: async (value) => {
+          if (failSave) throw new Error("storage unavailable");
+          document = structuredClone(value);
+        },
+      };
+      const grants = new SessionGrantStore();
+      const provider = new LocalOAuthProvider(
+        resource,
+        grants,
+        async () => ({ permissions: { notes: "read" }, durationHours: 24 }),
+        Date.now,
+        { storage }
+      );
+      await provider.restoreApprovals();
+      const client = await register(provider);
+      const token = await provider.exchangeAuthorizationCode(
+        client,
+        await authorize(provider, client),
+        verifier,
+        redirectUri,
+        resource
+      );
+      failSave = true;
+      await assert.rejects(provider.revokeApproval(provider.listApprovals()[0]?.id ?? ""));
+      await assert.rejects(provider.verifyAccessToken(token.access_token));
+      await assert.rejects(provider.exchangeRefreshToken(client, token.refresh_token ?? ""));
+      assert.equal(document.approvals.length, 1);
+    });
+
+    it("does not persist or evict approvals when the access grant limit is reached", async () => {
+      let document: ApprovalDocument = { version: 1, approvals: [] };
+      const storage: ApprovalStorage = {
+        load: async () => structuredClone(document),
+        save: async (value) => {
+          document = structuredClone(value);
+        },
+      };
+      const grants = new SessionGrantStore();
+      const provider = new LocalOAuthProvider(
+        resource,
+        grants,
+        async () => ({ permissions: { notes: "read" }, durationHours: 24 }),
+        Date.now,
+        { storage }
+      );
+      await provider.restoreApprovals();
+      const client = await register(provider);
+      const tokens = [];
+      for (let i = 0; i < 16; i++) {
+        tokens.push(
+          await provider.exchangeAuthorizationCode(
+            client,
+            await authorize(provider, client),
+            verifier,
+            redirectUri,
+            resource
+          )
+        );
+      }
+      let fillerGrant = "";
+      for (let i = 0; i < 48; i++) {
+        fillerGrant = grants.issue({
+          clientId: client.client_id,
+          resource: resource.href,
+          permissions: { notes: "read" },
+          expiresAt: Date.now() + 60_000,
+        }).grantId;
+      }
+      const saved = structuredClone(document);
+      await assert.rejects(
+        provider.exchangeAuthorizationCode(
+          client,
+          await authorize(provider, client),
+          verifier,
+          redirectUri,
+          resource
+        ),
+        /grant limit/
+      );
+      assert.deepEqual(document, saved);
+      assert.equal(provider.listApprovals().length, 16);
+      const first = tokens[0];
+      assert.ok(first);
+      await provider.verifyAccessToken(first.access_token);
+      grants.revoke(fillerGrant);
+      await provider.exchangeRefreshToken(client, first.refresh_token ?? "");
+    });
+
+    it("revokes a newly issued access grant if saving its approval fails", async () => {
+      const grants = new SessionGrantStore();
+      const provider = new LocalOAuthProvider(
+        resource,
+        grants,
+        async () => ({ permissions: { notes: "read" }, durationHours: 24 }),
+        Date.now,
+        {
+          storage: {
+            load: async () => ({ version: 1, approvals: [] }),
+            save: async () => {
+              throw new Error("storage failed");
+            },
+          },
+        }
+      );
+      await provider.restoreApprovals();
+      const client = await register(provider);
+      await assert.rejects(
+        provider.exchangeAuthorizationCode(
+          client,
+          await authorize(provider, client),
+          verifier,
+          redirectUri,
+          resource
+        ),
+        /storage failed/
+      );
+      assert.equal(grants.list().length, 0);
+    });
+
+    it("serializes concurrent issuance and durable revoke-all", async () => {
+      let document: ApprovalDocument = { version: 1, approvals: [] };
+      const storage: ApprovalStorage = {
+        load: async () => structuredClone(document),
+        save: async (value) => {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          document = structuredClone(value);
+        },
+      };
+      const provider = new LocalOAuthProvider(
+        resource,
+        new SessionGrantStore(),
+        async () => ({ permissions: { notes: "read" }, durationHours: 24 }),
+        Date.now,
+        { storage }
+      );
+      await provider.restoreApprovals();
+      const client = await register(provider);
+      const first = await authorize(provider, client);
+      const second = await authorize(provider, client);
+      const tokens = await Promise.all(
+        [first, second].map((code) =>
+          provider.exchangeAuthorizationCode(client, code, verifier, redirectUri, resource)
+        )
+      );
+      assert.equal(document.approvals.length, 2);
+      await provider.revokeAllApprovals();
+      assert.equal(document.approvals.length, 0);
+      for (const token of tokens) {
+        await assert.rejects(provider.exchangeRefreshToken(client, token.refresh_token ?? ""));
+        await assert.rejects(provider.verifyAccessToken(token.access_token));
+      }
+    });
+
+    it("retains a registered client while its approval is being issued", async () => {
+      let document: ApprovalDocument = { version: 1, approvals: [] };
+      let clients: OAuthClientInformationFull[] = [];
+      let block = false;
+      let unblock!: () => void;
+      let started!: () => void;
+      const waiting = new Promise<void>((resolve) => {
+        unblock = resolve;
+      });
+      const entered = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const storage: ApprovalStorage = {
+        load: async () => {
+          if (block) {
+            started();
+            await waiting;
+          }
+          return structuredClone(document);
+        },
+        save: async (value) => {
+          document = structuredClone(value);
+        },
+      };
+      const provider = new LocalOAuthProvider(
+        resource,
+        new SessionGrantStore(),
+        async () => ({ permissions: { notes: "read" }, durationHours: 24 }),
+        Date.now,
+        {
+          storage,
+          saveClients: (value) => {
+            clients = value;
+          },
+        }
+      );
+      await provider.restoreApprovals();
+      const client = await register(provider);
+      for (let i = 1; i < 64; i++) await register(provider);
+      const code = await authorize(provider, client);
+      await register(provider);
+      assert.ok(await provider.clientsStore.getClient(client.client_id));
+      block = true;
+      const exchange = provider.exchangeAuthorizationCode(
+        client,
+        code,
+        verifier,
+        redirectUri,
+        resource
+      );
+      await entered;
+      await register(provider);
+      assert.ok(await provider.clientsStore.getClient(client.client_id));
+      unblock();
+      const token = await exchange;
+      const restored = new LocalOAuthProvider(
+        resource,
+        new SessionGrantStore(),
+        async () => undefined,
+        Date.now,
+        { storage, savedClients: clients }
+      );
+      block = false;
+      await restored.restoreApprovals();
+      await restored.exchangeRefreshToken(client, token.refresh_token ?? "");
+    });
+
+    it("does not extend approval expiry on refresh or restore", async () => {
+      let time = 1_000_000;
+      let document: ApprovalDocument = { version: 1, approvals: [] };
+      let clients: OAuthClientInformationFull[] = [];
+      const storage: ApprovalStorage = {
+        load: async () => structuredClone(document),
+        save: async (value) => {
+          document = structuredClone(value);
+        },
+      };
+      const original = new LocalOAuthProvider(
+        resource,
+        new SessionGrantStore(() => time),
+        async () => ({ permissions: { notes: "read" }, durationHours: 24 }),
+        () => time,
+        {
+          storage,
+          saveClients: (value) => {
+            clients = value;
+          },
+        }
+      );
+      await original.restoreApprovals();
+      const client = await register(original);
+      const token = await original.exchangeAuthorizationCode(
+        client,
+        await authorize(original, client),
+        verifier,
+        redirectUri,
+        resource
+      );
+      time += 24 * 3_600_000 - 1;
+      await original.exchangeRefreshToken(client, token.refresh_token ?? "");
+      time += 1;
+      const restored = new LocalOAuthProvider(
+        resource,
+        new SessionGrantStore(() => time),
+        async () => undefined,
+        () => time,
+        { storage, savedClients: clients }
+      );
+      await restored.restoreApprovals();
+      assert.equal(document.approvals.length, 0);
+      await assert.rejects(restored.exchangeRefreshToken(client, token.refresh_token ?? ""));
+    });
+
+    it("rejects malformed, orphaned and unexpectedly modified storage", async () => {
+      let document: unknown = { version: 1, approvals: [] };
+      const storage: ApprovalStorage = {
+        load: async () => structuredClone(document),
+        save: async (value) => {
+          document = structuredClone(value);
+        },
+      };
+      const provider = new LocalOAuthProvider(
+        resource,
+        new SessionGrantStore(),
+        async () => ({ permissions: { notes: "read" }, durationHours: 24 }),
+        Date.now,
+        { storage }
+      );
+      document = { version: 2, approvals: [] };
+      await assert.rejects(provider.restoreApprovals());
+      document = { version: 1, approvals: [] };
+      await provider.restoreApprovals();
+      const client = await register(provider);
+      const token = await provider.exchangeAuthorizationCode(
+        client,
+        await authorize(provider, client),
+        verifier,
+        redirectUri,
+        resource
+      );
+      const stored = document as ApprovalDocument;
+      assert.ok(stored.approvals[0]);
+      stored.approvals[0].permissions.notes = "readwrite";
+      await assert.rejects(provider.exchangeRefreshToken(client, token.refresh_token ?? ""));
+      await assert.rejects(provider.verifyAccessToken(token.access_token));
+      const orphaned = new LocalOAuthProvider(
+        resource,
+        new SessionGrantStore(),
+        async () => undefined,
+        Date.now,
+        { storage }
+      );
+      await assert.rejects(orphaned.restoreApprovals(), /unknown client/);
+    });
   });
 });

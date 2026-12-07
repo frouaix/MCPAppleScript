@@ -1,6 +1,6 @@
 import { AppNameSchema, type Config, type Permission } from "../config/schema.js";
 import type { SessionGrant } from "../policy/policy.js";
-import type { ApprovalQueue } from "./approval-queue.js";
+import type { ApprovalDuration, ApprovalQueue } from "./approval-queue.js";
 import { runAttributionProbe, type ProbeApp } from "./attribution-probe.js";
 import type { startLocalService } from "./local-service.js";
 
@@ -41,7 +41,7 @@ export class ApprovalController {
     };
   }
 
-  decide(id: string, grant: SessionGrant | undefined): void {
+  decide(id: string, grant: SessionGrant | undefined, durationHours?: ApprovalDuration): void {
     if (grant) {
       for (const app of AppNameSchema.options) {
         const permission = grant[app];
@@ -51,12 +51,20 @@ export class ApprovalController {
         }
       }
     }
-    this.approvals.decide(id, grant);
+    this.approvals.decide(id, grant, durationHours);
   }
 
-  revoke(approvalId: string): void {
-    if (!this.service.revokeApproval(approvalId)) {
-      throw new Error("Session approval not found or expired.");
+  async revoke(approvalId: string): Promise<void> {
+    try {
+      if (!(await this.service.revokeApproval(approvalId))) {
+        throw new Error("Session approval not found or expired.");
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message === "Session approval not found or expired.")
+        throw error;
+      throw new Error(
+        "Approval was revoked locally, but durable revocation failed and it may return after restart."
+      );
     }
   }
 
@@ -72,12 +80,18 @@ export class ApprovalController {
     return runAttributionProbe(app, signal);
   }
 
-  revokeAll(): void {
-    for (const approval of this.service.listApprovals()) this.service.revokeApproval(approval.id);
-    for (const grant of this.service.grants.list()) this.service.grants.revoke(grant.grantId);
+  async revokeAll(): Promise<void> {
     for (const grant of this.service.listPendingExchanges()) {
       this.service.revokePendingExchange(grant.id);
     }
     for (const pending of this.approvals.list()) this.approvals.decide(pending.id, undefined);
+    try {
+      await this.service.revokeAllApprovals();
+    } catch {
+      throw new Error(
+        "Approvals were revoked locally, but durable revocation failed and they may return after restart."
+      );
+    }
+    for (const grant of this.service.grants.list()) this.service.grants.revoke(grant.grantId);
   }
 }

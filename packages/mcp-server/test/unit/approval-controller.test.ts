@@ -28,8 +28,8 @@ describe("local approval controller", () => {
       const [pending] = controller.snapshot().pending;
       assert.ok(pending);
       assert.throws(() => controller.decide(pending.id, { notes: "readwrite" }), /ceiling/);
-      controller.decide(pending.id, { notes: "read" });
-      assert.deepEqual(await request, { notes: "read" });
+      controller.decide(pending.id, { notes: "read" }, 24);
+      assert.deepEqual(await request, { permissions: { notes: "read" }, durationHours: 24 });
       const grant = service.grants.issue({
         clientId: "client",
         resource: service.resource.href,
@@ -37,7 +37,7 @@ describe("local approval controller", () => {
         expiresAt: Date.now() + 60_000,
       });
       assert.equal(service.grants.list().length, 1);
-      controller.revokeAll();
+      await controller.revokeAll();
       assert.equal(service.grants.list().length, 0);
       assert.throws(() => service.grants.inspect(grant.token, service.resource.href));
     } finally {

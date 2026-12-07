@@ -5,6 +5,12 @@ import type { SessionGrant } from "../policy/policy.js";
 import type { ApprovalRequest } from "./oauth-provider.js";
 
 const permissionsSchema = z.record(AppNameSchema, PermissionSchema);
+export const approvalDurationSchema = z.union([z.literal(24), z.literal(168), z.literal(720)]);
+export type ApprovalDuration = z.infer<typeof approvalDurationSchema>;
+export interface ApprovalDecision {
+  permissions: SessionGrant;
+  durationHours: ApprovalDuration;
+}
 const MAX_PENDING = 8;
 const APPROVAL_TTL_MS = 2 * 60_000;
 
@@ -15,7 +21,7 @@ export interface PendingApproval extends ApprovalRequest {
 
 interface PendingEntry {
   request: PendingApproval;
-  finish: (grant: SessionGrant | undefined) => void;
+  finish: (grant: ApprovalDecision | undefined) => void;
   timer: ReturnType<typeof setTimeout>;
   detachAbort: () => void;
 }
@@ -26,7 +32,7 @@ export class ApprovalQueue {
   private readonly listeners = new Set<() => void>();
   private closed = false;
 
-  request(request: ApprovalRequest, signal?: AbortSignal): Promise<SessionGrant | undefined> {
+  request(request: ApprovalRequest, signal?: AbortSignal): Promise<ApprovalDecision | undefined> {
     if (this.closed || signal?.aborted || this.pending.size >= MAX_PENDING) {
       return Promise.resolve(undefined);
     }
@@ -61,13 +67,19 @@ export class ApprovalQueue {
     return Array.from(this.pending.values(), ({ request }) => ({ ...request }));
   }
 
-  decide(id: string, value: SessionGrant | undefined): void {
+  decide(id: string, value: SessionGrant | undefined, durationHours?: ApprovalDuration): void {
     const entry = this.pending.get(id);
     if (!entry || entry.request.expiresAt <= Date.now()) {
       this.finish(id, undefined);
       throw new Error("Approval request not found or expired.");
     }
-    const grant = value === undefined ? undefined : Object.freeze(permissionsSchema.parse(value));
+    const grant =
+      value === undefined
+        ? undefined
+        : {
+            permissions: Object.freeze(permissionsSchema.parse(value)),
+            durationHours: approvalDurationSchema.parse(durationHours),
+          };
     this.finish(id, grant);
   }
 
@@ -76,7 +88,7 @@ export class ApprovalQueue {
     for (const id of this.pending.keys()) this.finish(id, undefined);
   }
 
-  private finish(id: string, grant: SessionGrant | undefined): void {
+  private finish(id: string, grant: ApprovalDecision | undefined): void {
     const entry = this.pending.get(id);
     if (!entry) return;
     this.pending.delete(id);

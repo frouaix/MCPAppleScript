@@ -18,9 +18,9 @@ describe("user approval queue", () => {
     assert.ok(pending);
     assert.equal(pending.clientName, "Untrustedclient");
     const grant: SessionGrant = { notes: "read" };
-    queue.decide(pending.id, grant);
+    queue.decide(pending.id, grant, 24);
     grant.notes = "readwrite";
-    assert.deepEqual(await result, { notes: "read" });
+    assert.deepEqual(await result, { permissions: { notes: "read" }, durationHours: 24 });
     assert.deepEqual(queue.list(), []);
     assert.throws(() => queue.decide(pending.id, grant), /not found/);
   });

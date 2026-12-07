@@ -85,7 +85,7 @@ for (const client of [
         if (pending) {
           decisions++;
           // Synthetic approval grants no macOS app access.
-          approvals.decide(pending.id, {});
+          approvals.decide(pending.id, {}, 24);
         }
       });
       const env: Record<string, string | undefined> = {

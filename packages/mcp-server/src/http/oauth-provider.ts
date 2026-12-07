@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   AccessDeniedError,
   InvalidClientMetadataError,
@@ -21,13 +22,21 @@ import type {
 import { SessionGrantStore } from "../policy/session-grants.js";
 import type { SessionGrant } from "../policy/policy.js";
 import { PolicyDeniedError } from "../util/errors.js";
+import {
+  parseApprovalDocument,
+  type ApprovalDocument,
+  type ApprovalStorage,
+} from "./approval-store.js";
+import {
+  approvalDurationSchema,
+  type ApprovalDecision,
+  type ApprovalDuration,
+} from "./approval-queue.js";
 
 const CODE_TTL_MS = 2 * 60_000;
 const TOKEN_TTL_MS = 60 * 60_000;
 const MAX_CLIENTS = 64;
 const MAX_PENDING = 8;
-// An approval lasts this long; each access token it yields still expires after TOKEN_TTL_MS.
-const APPROVAL_TTL_MS = 24 * 60 * 60_000;
 const MAX_APPROVALS = 16;
 const MAX_GRANTS_PER_APPROVAL = 8;
 const codePattern = /^[A-Za-z0-9_-]{43}$/;
@@ -54,6 +63,7 @@ interface AuthorizationCode {
   redirectUri: string;
   challenge: string;
   permissions: SessionGrant;
+  durationHours: ApprovalDuration;
   expiresAt: number;
 }
 
@@ -69,8 +79,14 @@ export class LocalOAuthProvider implements OAuthServerProvider {
   // Keyed by refresh token digest. Refresh tokens are not rotated because a client may
   // share one cached refresh token between concurrently starting processes.
   private readonly approvals = new Map<string, Approval>();
+  private readonly busyClients = new Map<string, number>();
+  private operation: Promise<void> = Promise.resolve();
+  private storageFailed = false;
   private pending = 0;
   private readonly diagnose: (event: string, data: Record<string, unknown>) => void;
+  private readonly storage?: ApprovalStorage;
+  private readonly ensureClientsSaved?: () => Promise<void>;
+  private readonly onStorageFailure?: () => void;
 
   constructor(
     private readonly resource: URL,
@@ -78,7 +94,7 @@ export class LocalOAuthProvider implements OAuthServerProvider {
     private readonly approve: (
       request: ApprovalRequest,
       signal: AbortSignal
-    ) => Promise<SessionGrant | undefined>,
+    ) => Promise<ApprovalDecision | undefined>,
     private readonly now: () => number = Date.now,
     options: {
       // Receives rejection reasons that are kept out of client-visible errors.
@@ -86,8 +102,14 @@ export class LocalOAuthProvider implements OAuthServerProvider {
       // Registrations survive restarts because clients cache their client_id.
       savedClients?: unknown;
       saveClients?: (clients: OAuthClientInformationFull[]) => void;
+      storage?: ApprovalStorage;
+      ensureClientsSaved?: () => Promise<void>;
+      onStorageFailure?: () => void;
     } = {}
   ) {
+    this.storage = options.storage;
+    this.ensureClientsSaved = options.ensureClientsSaved;
+    this.onStorageFailure = options.onStorageFailure;
     this.diagnose = options.diagnose ?? (() => {});
     const saveClients = options.saveClients ?? (() => {});
     if (
@@ -101,6 +123,7 @@ export class LocalOAuthProvider implements OAuthServerProvider {
     ) {
       throw new Error("OAuth resource must be the loopback MCP endpoint.");
     }
+
     for (const saved of Array.isArray(options.savedClients) ? options.savedClients : []) {
       const client = restoreClient(saved);
       if (client && this.clients.size < MAX_CLIENTS) this.clients.set(client.client_id, client);
@@ -128,14 +151,41 @@ export class LocalOAuthProvider implements OAuthServerProvider {
           client_id_issued_at: Math.floor(this.now() / 1000),
         };
         if (this.clients.size >= MAX_CLIENTS) {
-          const oldest = this.clients.keys().next().value;
-          if (oldest !== undefined) this.clients.delete(oldest);
+          const used = new Set([...this.approvals.values()].map((approval) => approval.clientId));
+          for (const code of this.codes.values()) used.add(code.clientId);
+          for (const id of this.busyClients.keys()) used.add(id);
+          const oldest = [...this.clients.keys()].find((id) => !used.has(id));
+          if (oldest === undefined)
+            throw new TemporarilyUnavailableError("Client registration limit reached.");
+          this.clients.delete(oldest);
         }
         this.clients.set(registered.client_id, registered);
         saveClients([...this.clients.values()]);
         return registered;
       },
     };
+  }
+
+  async restoreApprovals(): Promise<void> {
+    if (!this.storage) return;
+    const document = parseApprovalDocument(await this.storage.load());
+    for (const saved of document.approvals) {
+      if (saved.resource !== this.resource.href || !this.clients.has(saved.clientId)) {
+        throw new Error("Stored approval has an unknown client or resource.");
+      }
+      if (saved.expiresAt <= this.now()) continue;
+      if (saved.expiresAt > this.now() + 720 * 60 * 60_000) {
+        throw new Error("Stored approval exceeds the maximum lifetime.");
+      }
+      this.approvals.set(saved.digest, {
+        id: saved.id,
+        clientId: saved.clientId,
+        permissions: Object.freeze(saved.permissions),
+        expiresAt: saved.expiresAt,
+        grantIds: [],
+      });
+    }
+    if (document.approvals.length !== this.approvals.size) await this.persistApprovals();
   }
 
   async authorize(
@@ -167,14 +217,15 @@ export class LocalOAuthProvider implements OAuthServerProvider {
       throw new TemporarilyUnavailableError("Authorization limit reached.");
     }
     this.pending++;
-    let permissions: SessionGrant | undefined;
+    this.holdClient(client.client_id);
+    let decision: ApprovalDecision | undefined;
     const controller = new AbortController();
     const onClose = () => {
       if (!res.writableEnded) controller.abort();
     };
     res.once("close", onClose);
     try {
-      permissions = await this.approve(
+      decision = await this.approve(
         {
           clientName: client.client_name ?? "Unknown client",
           clientId: client.client_id,
@@ -186,8 +237,9 @@ export class LocalOAuthProvider implements OAuthServerProvider {
     } finally {
       res.off("close", onClose);
       this.pending--;
+      this.releaseClient(client.client_id);
     }
-    if (!permissions || controller.signal.aborted) {
+    if (!decision || controller.signal.aborted) {
       this.diagnose("OAuth authorization not approved", {
         reason: controller.signal.aborted ? "browser_disconnected" : "denied",
       });
@@ -199,7 +251,8 @@ export class LocalOAuthProvider implements OAuthServerProvider {
       clientId: client.client_id,
       redirectUri: params.redirectUri,
       challenge: params.codeChallenge,
-      permissions: Object.freeze({ ...permissions }),
+      permissions: Object.freeze({ ...decision.permissions }),
+      durationHours: approvalDurationSchema.parse(decision.durationHours),
       expiresAt: this.now() + CODE_TTL_MS,
     });
     const redirect = new URL(params.redirectUri);
@@ -249,21 +302,31 @@ export class LocalOAuthProvider implements OAuthServerProvider {
       });
       throw new InvalidGrantError("Invalid authorization code or PKCE verifier.");
     }
-    this.pruneApprovals();
-    if (this.approvals.size >= MAX_APPROVALS) {
-      const oldest = this.approvals.keys().next().value;
-      if (oldest !== undefined) this.removeApproval(oldest);
-    }
-    const refreshToken = randomBytes(32).toString("base64url");
-    const approval: Approval = {
-      id: randomBytes(16).toString("base64url"),
-      clientId: client.client_id,
-      permissions: record.permissions,
-      expiresAt: this.now() + APPROVAL_TTL_MS,
-      grantIds: [],
-    };
-    this.approvals.set(hash(refreshToken), approval);
-    return { ...this.issueGrant(approval), refresh_token: refreshToken };
+    this.holdClient(client.client_id);
+    return this.exclusive(async () => {
+      if (!this.clients.has(client.client_id)) {
+        throw new InvalidGrantError("Client registration no longer exists.");
+      }
+      await this.checkStorage();
+      await this.ensureClientsSaved?.();
+      if (this.pruneApprovals()) await this.persistApprovals();
+      const refreshToken = randomBytes(32).toString("base64url");
+      const approval: Approval = {
+        id: randomBytes(16).toString("base64url"),
+        clientId: client.client_id,
+        permissions: record.permissions,
+        expiresAt: this.now() + record.durationHours * 60 * 60_000,
+        grantIds: [],
+      };
+      const grant = this.issueGrant(approval);
+      if (this.approvals.size >= MAX_APPROVALS) {
+        const oldest = this.approvals.keys().next().value;
+        if (oldest !== undefined) this.removeApproval(oldest);
+      }
+      this.approvals.set(hash(refreshToken), approval);
+      await this.persistApprovals();
+      return { ...grant, refresh_token: refreshToken };
+    }).finally(() => this.releaseClient(client.client_id));
   }
 
   async exchangeRefreshToken(
@@ -272,25 +335,28 @@ export class LocalOAuthProvider implements OAuthServerProvider {
     scopes?: string[],
     resource?: URL
   ) {
-    this.pruneApprovals();
-    const approval = codePattern.test(refreshToken)
-      ? this.approvals.get(hash(refreshToken))
-      : undefined;
-    const reason = !approval
-      ? "unknown_or_expired_refresh_token"
-      : approval.clientId !== client.client_id
-        ? "client_id"
-        : resource && resource.href !== this.resource.href
-          ? "resource_mismatch"
-          : undefined;
-    if (reason || !approval) {
-      this.diagnose("OAuth refresh rejected", { reason: reason ?? "unknown" });
-      throw new InvalidGrantError("Invalid refresh token.");
-    }
-    if (scopes?.some((scope) => scope !== "mcp:tools")) {
-      throw new InvalidScopeError("Unsupported scope.");
-    }
-    return { ...this.issueGrant(approval), refresh_token: refreshToken };
+    return this.exclusive(async () => {
+      await this.checkStorage();
+      if (this.pruneApprovals()) await this.persistApprovals();
+      const approval = codePattern.test(refreshToken)
+        ? this.approvals.get(hash(refreshToken))
+        : undefined;
+      const reason = !approval
+        ? "unknown_or_expired_refresh_token"
+        : approval.clientId !== client.client_id
+          ? "client_id"
+          : resource && resource.href !== this.resource.href
+            ? "resource_mismatch"
+            : undefined;
+      if (reason || !approval) {
+        this.diagnose("OAuth refresh rejected", { reason: reason ?? "unknown" });
+        throw new InvalidGrantError("Invalid refresh token.");
+      }
+      if (scopes?.some((scope) => scope !== "mcp:tools")) {
+        throw new InvalidScopeError("Unsupported scope.");
+      }
+      return { ...this.issueGrant(approval), refresh_token: refreshToken };
+    });
   }
 
   /** User-approved sessions; each may yield several short-lived access grants. */
@@ -300,24 +366,45 @@ export class LocalOAuthProvider implements OAuthServerProvider {
     permissions: SessionGrant;
     expiresAt: number;
   }> {
-    this.pruneApprovals();
-    return Array.from(this.approvals.values(), ({ id, clientId, permissions, expiresAt }) => ({
-      id,
-      clientId,
-      permissions,
-      expiresAt,
-    }));
+    return Array.from(this.approvals.values())
+      .filter((approval) => approval.expiresAt > this.now())
+      .map(({ id, clientId, permissions, expiresAt }) => ({
+        id,
+        clientId,
+        permissions,
+        expiresAt,
+      }));
   }
 
   /** Revokes an approval, its refresh token, and every access grant it issued. */
-  revokeApproval(id: string): boolean {
-    for (const [digest, approval] of this.approvals) {
-      if (approval.id === id) {
-        this.removeApproval(digest);
-        return true;
+  async revokeApproval(id: string): Promise<boolean> {
+    return this.exclusive(async () => {
+      const entry = [...this.approvals].find(([, approval]) => approval.id === id);
+      if (!entry) return false;
+      try {
+        await this.checkStorage();
+      } catch (error) {
+        this.removeApproval(entry[0]);
+        throw error;
       }
-    }
-    return false;
+
+      this.removeApproval(entry[0]);
+      await this.persistApprovals();
+      return true;
+    });
+  }
+
+  async revokeAllApprovals(): Promise<void> {
+    await this.exclusive(async () => {
+      try {
+        await this.checkStorage();
+      } catch (error) {
+        for (const digest of this.approvals.keys()) this.removeApproval(digest);
+        throw error;
+      }
+      for (const digest of this.approvals.keys()) this.removeApproval(digest);
+      await this.persistApprovals();
+    });
   }
 
   async verifyAccessToken(token: string) {
@@ -338,14 +425,23 @@ export class LocalOAuthProvider implements OAuthServerProvider {
   }
 
   async revokeToken(client: OAuthClientInformationFull, request: OAuthTokenRevocationRequest) {
-    if (codePattern.test(request.token)) {
-      const digest = hash(request.token);
-      if (this.approvals.get(digest)?.clientId === client.client_id) {
-        this.removeApproval(digest);
-        return;
+    await this.exclusive(async () => {
+      if (codePattern.test(request.token)) {
+        const digest = hash(request.token);
+        if (this.approvals.get(digest)?.clientId === client.client_id) {
+          try {
+            await this.checkStorage();
+          } catch (error) {
+            this.removeApproval(digest);
+            throw error;
+          }
+          this.removeApproval(digest);
+          await this.persistApprovals();
+          return;
+        }
       }
-    }
-    this.grants.revokeToken(request.token, this.resource.href, client.client_id);
+      this.grants.revokeToken(request.token, this.resource.href, client.client_id);
+    });
   }
 
   clientName(clientId: string): string {
@@ -426,10 +522,81 @@ export class LocalOAuthProvider implements OAuthServerProvider {
     if (approval) this.grants.revokeFamily(approval.id);
   }
 
-  private pruneApprovals(): void {
+  private pruneApprovals(): boolean {
+    let changed = false;
     for (const [digest, approval] of this.approvals) {
-      if (approval.expiresAt <= this.now()) this.removeApproval(digest);
+      if (approval.expiresAt <= this.now()) {
+        this.removeApproval(digest);
+        changed = true;
+      }
     }
+    return changed;
+  }
+
+  private document(): ApprovalDocument {
+    return {
+      version: 1,
+      approvals: Array.from(this.approvals, ([digest, approval]) => ({
+        digest,
+        id: approval.id,
+        clientId: approval.clientId,
+        resource: this.resource.href,
+        permissions: approval.permissions,
+        expiresAt: approval.expiresAt,
+      })),
+    };
+  }
+
+  private async checkStorage(): Promise<void> {
+    if (this.storageFailed)
+      throw new Error("Approval storage is unavailable; restart after recovery.");
+    if (!this.storage) return;
+    try {
+      const stored = parseApprovalDocument(await this.storage.load());
+      if (!isDeepStrictEqual(stored, this.document())) {
+        throw new Error("Approval storage changed unexpectedly.");
+      }
+    } catch (error) {
+      this.failStorage();
+      throw error;
+    }
+  }
+
+  private async persistApprovals(): Promise<void> {
+    if (this.storageFailed)
+      throw new Error("Approval storage is unavailable; restart after recovery.");
+    if (!this.storage) return;
+    try {
+      await this.storage.save(this.document());
+    } catch (error) {
+      this.failStorage();
+      throw error;
+    }
+  }
+
+  private failStorage(): void {
+    this.storageFailed = true;
+    for (const approval of this.approvals.values()) this.grants.revokeFamily(approval.id);
+    this.onStorageFailure?.();
+  }
+
+  private exclusive<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.operation.then(operation);
+    this.operation = result.then(
+      () => undefined,
+      () => undefined
+    );
+    return result;
+  }
+
+  private holdClient(id: string): void {
+    this.busyClients.set(id, (this.busyClients.get(id) ?? 0) + 1);
+  }
+
+  private releaseClient(id: string): void {
+    const remaining = (this.busyClients.get(id) ?? 1) - 1;
+    if (remaining === 0) this.busyClients.delete(id);
+    else this.busyClients.set(id, remaining);
   }
 
   private pruneCodes(): void {

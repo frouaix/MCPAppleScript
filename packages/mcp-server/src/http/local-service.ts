@@ -12,6 +12,7 @@ import type { runExecutor } from "../exec/executor.js";
 import { SessionGrantStore } from "../policy/session-grants.js";
 import type { Logger } from "../util/logging.js";
 import { ApprovalQueue } from "./approval-queue.js";
+import type { ApprovalStorage } from "./approval-store.js";
 import { McpHttpHandler } from "./mcp-handler.js";
 import { LocalOAuthProvider } from "./oauth-provider.js";
 import { WriteConfirmations } from "./write-confirmations.js";
@@ -23,6 +24,8 @@ export async function startLocalService(options: {
   port?: number;
   privateSocket?: { path: string; publicPort: number };
   clientsFile?: string;
+  approvalStorage?: ApprovalStorage;
+  onApprovalStorageFailure?: () => void;
   executor?: typeof runExecutor;
 }) {
   const app = express();
@@ -68,13 +71,21 @@ export async function startLocalService(options: {
     listener.close();
     throw new Error("Local service did not obtain a listener address.");
   }
-  if (options.privateSocket) await chmod(options.privateSocket.path, 0o600);
+  if (options.privateSocket) {
+    try {
+      await chmod(options.privateSocket.path, 0o600);
+    } catch (error) {
+      await new Promise<void>((resolve) => listener.close(() => resolve()));
+      throw error;
+    }
+  }
   const port =
     options.privateSocket?.publicPort ?? (typeof address === "object" ? address.port : 0);
   resource = new URL(`http://127.0.0.1:${port}/mcp`);
   const issuer = new URL("/", resource);
   const grants = new SessionGrantStore();
   let saving = Promise.resolve();
+  let clientSaveError: Error | undefined;
   const confirmations = new WriteConfirmations();
   const provider = new LocalOAuthProvider(
     resource,
@@ -88,12 +99,28 @@ export async function startLocalService(options: {
         if (!options.clientsFile) return;
         saving = saving
           .then(() => saveClients(options.clientsFile as string, clients))
-          .catch((error: unknown) =>
-            options.logger.error("Saving OAuth clients failed", { error: String(error) })
-          );
+          .then(() => {
+            clientSaveError = undefined;
+          })
+          .catch((error: unknown) => {
+            clientSaveError = new Error("Saving OAuth client registrations failed.");
+            options.logger.error("Saving OAuth clients failed", { error: String(error) });
+          });
+      },
+      storage: options.approvalStorage,
+      onStorageFailure: options.onApprovalStorageFailure,
+      ensureClientsSaved: async () => {
+        await saving;
+        if (clientSaveError) throw clientSaveError;
       },
     }
   );
+  try {
+    await provider.restoreApprovals();
+  } catch (error) {
+    listener.close();
+    throw error;
+  }
   mcp = new McpHttpHandler(
     resource,
     options.config,
@@ -165,6 +192,7 @@ export async function startLocalService(options: {
     listPendingExchanges: () => provider.listPendingExchanges(),
     listApprovals: () => provider.listApprovals(),
     revokeApproval: (id: string) => provider.revokeApproval(id),
+    revokeAllApprovals: () => provider.revokeAllApprovals(),
     revokePendingExchange: (id: string) => provider.revokePendingExchange(id),
     async close(): Promise<void> {
       await saving;
