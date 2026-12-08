@@ -145,6 +145,7 @@ export class McpHttpHandler {
           config: this.config,
           logger: this.logger,
           sessionGrant: () => this.grants.authorize(session.token, this.resource.href, sessionId),
+          onAppUse: () => this.grants.recordUse(familyId),
           executor: this.executor,
           confirmation: this.confirmations.forGrant(
             grantId,

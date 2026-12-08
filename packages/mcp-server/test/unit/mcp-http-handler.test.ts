@@ -12,7 +12,7 @@ import { SessionGrantStore } from "../../src/policy/session-grants.js";
 import { WriteConfirmations } from "../../src/http/write-confirmations.js";
 import { Logger } from "../../src/util/logging.js";
 
-async function setup(executor?: typeof runExecutor) {
+async function setup(executor?: typeof runExecutor, now: () => number = Date.now) {
   let handler: McpHttpHandler;
   const listener = createServer((req, res) => void handler.handle(req, res));
   listener.listen(0, "127.0.0.1");
@@ -20,7 +20,7 @@ async function setup(executor?: typeof runExecutor) {
   const address = listener.address();
   if (!address || typeof address === "string") throw new Error("Missing listener address");
   const resource = new URL(`http://127.0.0.1:${address.port}/mcp`);
-  const grants = new SessionGrantStore();
+  const grants = new SessionGrantStore(now);
   const confirmations = new WriteConfirmations();
   handler = new McpHttpHandler(
     resource,
@@ -34,6 +34,79 @@ async function setup(executor?: typeof runExecutor) {
 }
 
 describe("Streamable HTTP capability boundary", () => {
+  it("tracks app tool use by approval, not discovery or other approvals", async () => {
+    let now = Date.now();
+    const { listener, handler, grants, resource } = await setup(
+      async (request) => ({
+        requestId: request.requestId,
+        ok: true,
+        result: {},
+        stdout: "",
+        stderr: "",
+      }),
+      () => now
+    );
+    const expiresAt = now + 60_000;
+    const firstGrant = grants.issue({
+      clientId: "client",
+      resource: resource.href,
+      permissions: { notes: "read" },
+      expiresAt,
+      familyId: "approval",
+    });
+    const otherGrant = grants.issue({
+      clientId: "other",
+      resource: resource.href,
+      permissions: { notes: "read" },
+      expiresAt,
+      familyId: "other-approval",
+    });
+    const headers = { Authorization: `Bearer ${firstGrant.token}` };
+    const client = new Client({ name: "client", version: "1" });
+    const transport = new StreamableHTTPClientTransport(resource, { requestInit: { headers } });
+    try {
+      await client.connect(transport);
+      await client.listTools();
+      await client.callTool({ name: "macos.ping", arguments: {} });
+      assert.equal(
+        (await client.callTool({ name: "notes.get_note", arguments: {} })).isError,
+        true
+      );
+      assert.equal(grants.lastUsedAt("approval"), undefined);
+
+      now += 1_000;
+      await client.callTool({ name: "notes.list_notes", arguments: { dryRun: true } });
+      assert.equal(grants.lastUsedAt("approval"), now);
+      assert.equal(grants.lastUsedAt("other-approval"), undefined);
+
+      const refreshed = grants.issue({
+        clientId: "client",
+        resource: resource.href,
+        permissions: { notes: "read" },
+        expiresAt,
+        familyId: "approval",
+      });
+      headers.Authorization = `Bearer ${refreshed.token}`;
+      assert.equal(grants.lastUsedAt("approval"), now);
+      now += 1_000;
+      await client.callTool({ name: "notes.list_notes", arguments: { dryRun: true } });
+      assert.equal(grants.lastUsedAt("approval"), now);
+      grants.revoke(firstGrant.grantId);
+      assert.equal(grants.lastUsedAt("approval"), now);
+      assert.equal(new SessionGrantStore().lastUsedAt("approval"), undefined);
+      grants.revokeFamily("approval");
+      assert.equal(grants.lastUsedAt("approval"), undefined);
+      grants.revoke(otherGrant.grantId);
+    } finally {
+      await client.close();
+      await handler.close();
+      listener.closeAllConnections();
+      await new Promise<void>((resolve, reject) =>
+        listener.close((error) => (error ? reject(error) : resolve()))
+      );
+    }
+  });
+
   it("renews an expired access token without losing its MCP session", async () => {
     const { listener, handler, grants, resource } = await setup();
     const familyExpiresAt = Date.now() + 5_000;

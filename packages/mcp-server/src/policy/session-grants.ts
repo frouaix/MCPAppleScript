@@ -26,6 +26,7 @@ interface GrantFamily {
   permissions: SessionGrant;
   expiresAt: number;
   sessionIds: Set<string>;
+  lastUsedAt?: number;
 }
 
 export interface GrantRevocation {
@@ -139,6 +140,14 @@ export class SessionGrantStore {
       throw new PolicyDeniedError("The token is not authorized for this session.");
     }
     return grant.permissions;
+  }
+
+  recordUse(familyId: string): void {
+    this.requireFamily(familyId).lastUsedAt = this.now();
+  }
+
+  lastUsedAt(familyId: string): number | undefined {
+    return this.families.get(familyId)?.lastUsedAt;
   }
 
   revoke(grantId: string): void {
