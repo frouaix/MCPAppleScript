@@ -36,6 +36,7 @@ export class ApprovalController {
         resource: this.service.resource.href,
         permissions: approval.permissions,
         expiresAt: approval.expiresAt,
+        lastUsedAt: this.service.grants.lastUsedAt(approval.id),
         clientName: this.service.clientName(approval.clientId),
       })),
     };

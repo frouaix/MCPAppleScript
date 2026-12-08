@@ -7,6 +7,45 @@ import { startLocalService } from "../../src/http/local-service.js";
 import { Logger } from "../../src/util/logging.js";
 
 describe("local approval controller", () => {
+  it("includes in-memory last use in approval snapshots", async () => {
+    const config = ConfigSchema.parse({ permissions: { default: "read" } });
+    const approvals = new ApprovalQueue();
+    const service = await startLocalService({
+      config,
+      approvals,
+      logger: new Logger({ level: "error", redact: [] }),
+    });
+    const expiresAt = Date.now() + 60_000;
+    const approval = {
+      id: "approval",
+      clientId: "client",
+      permissions: { notes: "read" as const },
+      expiresAt,
+    };
+    const controller = new ApprovalController(
+      { ...service, listApprovals: () => [approval] },
+      approvals,
+      config
+    );
+    try {
+      service.grants.issue({
+        clientId: approval.clientId,
+        resource: service.resource.href,
+        permissions: approval.permissions,
+        expiresAt,
+        familyId: approval.id,
+      });
+      assert.equal(controller.snapshot().grants[0]?.lastUsedAt, undefined);
+      service.grants.recordUse(approval.id);
+      assert.equal(
+        controller.snapshot().grants[0]?.lastUsedAt,
+        service.grants.lastUsedAt(approval.id)
+      );
+    } finally {
+      await service.close();
+    }
+  });
+
   it("does not grant above the configured app ceiling and can revoke all access", async () => {
     const config = ConfigSchema.parse({
       permissions: { default: "off", apps: { notes: "read", calendar: "readwrite" } },

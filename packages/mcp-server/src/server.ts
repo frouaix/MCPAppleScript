@@ -34,6 +34,7 @@ export interface ServerDeps {
   config: Config;
   logger: Logger;
   sessionGrant?: () => SessionGrant | undefined;
+  onAppUse?: () => void;
   executor?: typeof runExecutor;
   confirmation: ConfirmationService;
 }
@@ -95,6 +96,7 @@ export function createServer(deps: ServerDeps): McpServer {
 
   /** Execute an internal operation and return an MCP tool result. */
   const executeTemplate: ExecuteTemplateFn = async (templateId, bundleId, parameters, dryRun) => {
+    deps.onAppUse?.();
     const request: ExecutorRequest = {
       requestId: randomUUID(),
       bundleId,

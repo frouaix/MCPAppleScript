@@ -92,6 +92,7 @@ struct Grant: Decodable, Identifiable {
     let clientName: String
     let permissions: [String: String]
     let expiresAt: Double
+    let lastUsedAt: Double?
     let sessionId: String?
     var id: String { grantId }
 }
@@ -123,30 +124,59 @@ struct Snapshot: Decodable {
     let grants: [Grant]
 }
 
+struct InfoTip: View {
+    let text: String
+    @State private var showingDetails = false
+
+    var body: some View {
+        Button {
+            showingDetails.toggle()
+        } label: {
+            Image(systemName: "info.circle")
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .help(text)
+        .accessibilityLabel("More information")
+        .accessibilityValue(Text(text))
+        .popover(isPresented: $showingDetails, arrowEdge: .bottom) {
+            Text(text)
+                .textSelection(.enabled)
+                .padding()
+                .frame(maxWidth: 320)
+        }
+    }
+}
+
 struct WriteConfirmationView: View {
     @ObservedObject var service: Service
     let request: WriteRequest
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Review consequential operation").font(.title2)
-            Text("Client: \(request.clientId)")
-            Text("Operation: \(request.action)")
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Review operation", systemImage: "exclamationmark.shield")
+                .font(.title2.weight(.semibold))
+            LabeledContent("Client", value: request.clientId)
+                .textSelection(.enabled)
+            LabeledContent("Operation", value: request.action)
             ScrollView {
                 Text(verbatim: request.details)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
             }
             .frame(height: 200)
+            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
             HStack {
-                Button("Deny") { decide(false) }
                 Spacer()
+                Button("Deny") { decide(false) }
                 Button("Allow once") { decide(true) }
+                    .buttonStyle(.borderedProminent)
             }
         }
-        .padding()
-        .frame(width: 620)
+        .padding(24)
+        .frame(width: 500)
     }
 
     private func decide(_ confirmed: Bool) {
@@ -357,64 +387,106 @@ struct ApprovalView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var permissions: [String: String] = [:]
     @State private var durationHours = 24
-    private let apps = ["calendar", "reminders", "contacts", "photos", "notes",
-                        "messages", "mail", "safari"]
+    private let apps: [(name: String, bundleId: String)] = [
+        ("calendar", "com.apple.iCal"),
+        ("contacts", "com.apple.AddressBook"),
+        ("mail", "com.apple.mail"),
+        ("messages", "com.apple.MobileSMS"),
+        ("notes", "com.apple.Notes"),
+        ("photos", "com.apple.Photos"),
+        ("reminders", "com.apple.reminders"),
+        ("safari", "com.apple.Safari")
+    ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Review connection").font(.title2)
-            Text("Client name (unverified): \(request.clientName)")
-            Text("Client ID: \(request.clientId)").textSelection(.enabled)
-            Text("Redirect: \(request.redirectUri)").textSelection(.enabled)
-            Picker("Approval duration", selection: $durationHours) {
-                Text("24 hours").tag(24)
-                Text("7 days").tag(168)
-                Text("30 days").tag(720)
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Review connection", systemImage: "person.badge.key")
+                .font(.title2.weight(.semibold))
+            GroupBox("Client") {
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent("Name (unverified)", value: request.clientName)
+                    LabeledContent("Client ID", value: request.clientId)
+                    LabeledContent("Redirect", value: request.redirectUri)
+                }
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Text("Access tokens last up to one hour. Approval persists until expiry or revocation.")
-            Text("One approval supports up to 8 sessions. All apps start off.")
             HStack {
-                Button("All allowed: read") { setAll("read") }
-                Button("All allowed: read/write") { setAll("readwrite") }
-                Button("All off") { permissions = [:] }
+                Picker("Approval duration", selection: $durationHours) {
+                    Text("24 hours").tag(24)
+                    Text("7 days").tag(168)
+                    Text("30 days").tag(720)
+                }
+                InfoTip(text: "Access tokens last up to one hour. Approval persists until expiry or revocation.")
+                Spacer()
             }
-            ForEach(apps, id: \.self) { app in
-                HStack {
-                    Text(app.capitalized).frame(width: 110, alignment: .leading)
-                    Picker(app, selection: Binding(
-                        get: { permissions[app] ?? "off" },
-                        set: { permissions[app] = $0 }
-                    )) {
-                        Text("Off").tag("off")
-                        if ceiling[app] != "off" { Text("Read").tag("read") }
-                        if ceiling[app] == "readwrite" { Text("Read/write").tag("readwrite") }
+            GroupBox {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Button("All allowed: read") { setAll("read") }
+                        Button("All allowed: read/write") { setAll("readwrite") }
+                        Button("All off") { permissions = [:] }
                     }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
+                    ForEach(apps, id: \.name) { app in
+                        HStack {
+                            HStack(spacing: 8) {
+                                if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleId) {
+                                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(width: 22, height: 22)
+                                        .accessibilityHidden(true)
+                                } else {
+                                    Image(systemName: "app")
+                                        .frame(width: 22, height: 22)
+                                        .accessibilityHidden(true)
+                                }
+                                Text(app.name.capitalized)
+                            }
+                            .frame(width: 140, alignment: .leading)
+                            Picker(app.name, selection: Binding(
+                                get: { permissions[app.name] ?? "off" },
+                                set: { permissions[app.name] = $0 }
+                            )) {
+                                Text("Off").tag("off")
+                                if ceiling[app.name] != "off" { Text("Read").tag("read") }
+                                if ceiling[app.name] == "readwrite" { Text("Read/write").tag("readwrite") }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } label: {
+                HStack {
+                    Text("App access")
+                    InfoTip(text: "All apps start off. One approval supports up to 8 sessions.")
                 }
             }
             HStack {
+                Spacer()
                 Button("Deny") {
                     service.send(["id": UUID().uuidString, "type": "decide", "approvalId": request.id])
                     dismiss()
                 }
-                Spacer()
                 Button("Approve session") {
                     service.send(["id": UUID().uuidString, "type": "decide",
                                   "approvalId": request.id, "grant": permissions,
                                   "durationHours": durationHours])
                     dismiss()
                 }
+                .buttonStyle(.borderedProminent)
             }
         }
-        .padding()
-        .frame(width: 620)
+        .padding(24)
+        .frame(width: 500)
     }
 
     private func setAll(_ requested: String) {
         for app in apps {
-            let limit = ceiling[app] ?? "off"
-            permissions[app] = limit == "off" ? "off" :
+            let limit = ceiling[app.name] ?? "off"
+            permissions[app.name] = limit == "off" ? "off" :
                 (requested == "readwrite" && limit == "readwrite" ? "readwrite" : "read")
         }
     }
@@ -429,93 +501,151 @@ struct ContentView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("MCPmacosApps").font(.title)
-                Text("Experimental prototype: macOS permission attribution and signing are not verified. Do not use with private data.")
-                Text(service.status)
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(alignment: .center, spacing: 12) {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.title2)
+                        .foregroundStyle(.tint)
+                        .frame(width: 48, height: 48)
+                        .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("MCPmacosApps").font(.title.weight(.semibold))
+                            Text("Experimental").foregroundStyle(.secondary)
+                            InfoTip(text: "macOS permission attribution and signing are not verified. Do not use with private data.")
+                        }
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(service.status == "Running" ? Color.green : Color.secondary)
+                                .frame(width: 8, height: 8)
+                            Text(service.status)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    Spacer()
+                    Button("Refresh") { service.refresh() }
+                }
                 if let snapshot = service.snapshot {
-                    Text("Server: \(snapshot.resource)").textSelection(.enabled)
-                    Text("Clients and their names are not verified. Approve only connections you initiated.")
-                    Text("Permission probe: requests macOS access without reading personal content.")
-                    HStack {
-                        Picker("App", selection: $probeApp) {
-                            ForEach(["notes", "messages", "calendar", "reminders", "contacts", "photos"], id: \.self) {
-                                Text($0.capitalized).tag($0)
-                            }
-                        }
-                        Button("Run permission probe") {
-                            service.send(["id": UUID().uuidString, "type": "probe", "app": probeApp])
-                        }
-                        Button("Reset macOS permissions…") { confirmReset = true }
-                            .confirmationDialog(
-                                "Reset macOS permissions?",
-                                isPresented: $confirmReset
-                            ) {
-                                Button("Reset", role: .destructive) { service.resetPermissions() }
-                            } message: {
-                                Text("Removes all of this app's grants (Automation, Calendars, Reminders, Contacts, Photos). macOS will ask again on next use.")
-                            }
-                    }
-                    HStack {
-                        Text("Pending requests").font(.headline)
-                        Spacer()
-                        Button("Refresh") { service.refresh() }
-                    }
-                    if snapshot.pending.isEmpty { Text("None") }
-                    ForEach(snapshot.pending) { request in
+                    GroupBox {
                         HStack {
-                            Text(request.clientName)
-                            Spacer()
-                            Button("Review") { selected = request }
-                        }
-                    }
-                    Divider()
-                    Text("Operations awaiting confirmation").font(.headline)
-                    if snapshot.confirmations.isEmpty { Text("None") }
-                    ForEach(snapshot.confirmations) { request in
-                        HStack {
-                            Text("\(request.action) - client \(request.clientId)")
-                            Spacer()
-                            Button("Review") { selectedWrite = request }
-                        }
-                    }
-                    Divider()
-                    HStack {
-                        Text("Approved sessions").font(.headline)
-                        Spacer()
-                        Button("Revoke all") {
-                            service.send(["id": UUID().uuidString, "type": "revoke-all"])
-                        }
-                    }
-                    if snapshot.grants.isEmpty && snapshot.awaitingExchange.isEmpty { Text("None") }
-                    ForEach(snapshot.awaitingExchange) { grant in
-                        HStack {
-                            Text("Awaiting client: \(grant.clientName) (unverified) - \(grant.clientId)")
-                            Spacer()
-                            Button("Revoke") {
-                                service.send(["id": UUID().uuidString, "type": "revoke-exchange",
-                                              "authorizationId": grant.id])
-                            }
-                        }
-                    }
-                    ForEach(snapshot.grants) { grant in
-                        VStack(alignment: .leading) {
-                            HStack {
-                                Text("Client: \(grant.clientName) (unverified) - \(grant.clientId)")
-                                Spacer()
-                                Button("Revoke") {
-                                    service.send(["id": UUID().uuidString, "type": "revoke",
-                                                  "grantId": grant.grantId])
+                            Picker("App", selection: $probeApp) {
+                                ForEach(["notes", "messages", "calendar", "reminders", "contacts", "photos"], id: \.self) {
+                                    Text($0.capitalized).tag($0)
                                 }
                             }
-                            Text(grant.permissions.sorted { $0.key < $1.key }
-                                .map { "\($0.key): \($0.value)" }.joined(separator: ", "))
-                            Text("Expires \(Date(timeIntervalSince1970: grant.expiresAt / 1000).formatted())")
+                            .frame(maxWidth: 220)
+                            Button("Run permission probe") {
+                                service.send(["id": UUID().uuidString, "type": "probe", "app": probeApp])
+                            }
+                            Spacer()
+                            Button("Reset macOS permissions…") { confirmReset = true }
+                                .confirmationDialog(
+                                    "Reset macOS permissions?",
+                                    isPresented: $confirmReset
+                                ) {
+                                    Button("Reset", role: .destructive) { service.resetPermissions() }
+                                } message: {
+                                    Text("Removes all of this app's grants (Automation, Calendars, Reminders, Contacts, Photos). macOS will ask again on next use.")
+                                }
+                        }
+                    } label: {
+                        HStack {
+                            Label("macOS permissions", systemImage: "lock.shield")
+                            InfoTip(text: "The permission probe requests macOS access without reading personal content.")
+                        }
+                    }
+                    GroupBox {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if snapshot.pending.isEmpty {
+                                Label("No pending requests", systemImage: "checkmark.circle")
+                                    .foregroundStyle(.secondary)
+                            }
+                            ForEach(snapshot.pending) { request in
+                                HStack {
+                                    Text(request.clientName)
+                                    Spacer()
+                                    Button("Review") { selected = request }
+                                        .buttonStyle(.borderedProminent)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } label: {
+                        HStack {
+                            Label("Pending requests", systemImage: "person.badge.key")
+                            InfoTip(text: "Clients and their names are not verified. Approve only connections you initiated.")
+                        }
+                    }
+                    GroupBox("Operations awaiting confirmation") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if snapshot.confirmations.isEmpty {
+                                Label("No operations awaiting confirmation", systemImage: "checkmark.circle")
+                                    .foregroundStyle(.secondary)
+                            }
+                            ForEach(snapshot.confirmations) { request in
+                                HStack {
+                                    Text("\(request.action) - client \(request.clientId)")
+                                    Spacer()
+                                    Button("Review") { selectedWrite = request }
+                                        .buttonStyle(.borderedProminent)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    GroupBox {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack {
+                                Spacer()
+                                Button("Revoke all") {
+                                    service.send(["id": UUID().uuidString, "type": "revoke-all"])
+                                }
+                            }
+                            if snapshot.grants.isEmpty && snapshot.awaitingExchange.isEmpty {
+                                Label("No approved sessions", systemImage: "person.crop.circle")
+                                    .foregroundStyle(.secondary)
+                            }
+                            ForEach(snapshot.awaitingExchange) { grant in
+                                HStack {
+                                    Text("Awaiting client: \(grant.clientName) (unverified) - \(grant.clientId)")
+                                    Spacer()
+                                    Button("Revoke") {
+                                        service.send(["id": UUID().uuidString, "type": "revoke-exchange",
+                                                      "authorizationId": grant.id])
+                                    }
+                                }
+                            }
+                            ForEach(snapshot.grants) { grant in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text("Client: \(grant.clientName) (unverified) - \(grant.clientId)")
+                                        Spacer()
+                                        Button("Revoke") {
+                                            service.send(["id": UUID().uuidString, "type": "revoke",
+                                                          "grantId": grant.grantId])
+                                        }
+                                    }
+                                    Text(grant.permissions.sorted { $0.key < $1.key }
+                                        .map { "\($0.key): \($0.value)" }.joined(separator: ", "))
+                                    Text("Expires \(Date(timeIntervalSince1970: grant.expiresAt / 1000).formatted())")
+                                    if let lastUsedAt = grant.lastUsedAt {
+                                        Text("Last used \(Date(timeIntervalSince1970: lastUsedAt / 1000).formatted())")
+                                    } else {
+                                        Text("No app calls since server started")
+                                    }
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } label: {
+                        HStack {
+                            Label("Approved sessions", systemImage: "checkmark.shield")
+                            InfoTip(text: "Server: \(snapshot.resource)")
                         }
                     }
                 }
             }
-            .padding()
+            .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(minWidth: 700, minHeight: 500)
