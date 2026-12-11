@@ -1,4 +1,4 @@
-# Contributing to MCPmacosApps
+# MCPmacosApps development setup
 
 ## Development Setup
 
@@ -48,13 +48,6 @@ pnpm test
 - ESLint for linting
 - Use `node:test` for testing (no external test frameworks)
 
-## Making Changes
-
-1. Create a branch from `main`
-2. Make your changes
-3. Run `pnpm build && pnpm test` to verify
-4. Open a pull request
-
 ## Adding a New App
 
 1. Create `packages/mcp-server/src/adapters/{app}.ts` implementing `ResourceAdapter`
@@ -64,7 +57,3 @@ pnpm test
 5. Add the short app name to `AppNameSchema` in `config/schema.ts`; classify any read-only actions explicitly in policy
 6. Write unit tests and integration tests
 7. Update README.md with the new app
-
-## License
-
-By contributing, you agree that your contributions will be licensed under the MIT License.

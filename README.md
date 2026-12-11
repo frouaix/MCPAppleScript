@@ -86,6 +86,10 @@ See [tools](docs/TOOLS.md), [architecture](docs/ARCHITECTURE.md), and
 
 ## Development
 
+Pull requests are not accepted. Please [open an issue](https://github.com/frouaix/MCPAppleScript/issues)
+instead. The authors prefer to spend their tokens generating code according to their own
+principles rather than reviewing code from unknown sources.
+
 ```bash
 pnpm build
 pnpm test:unit
@@ -95,4 +99,4 @@ pnpm lint
 
 Integration tests use isolated configuration and dry runs. Real-app reads are opt-in
 with `MACOS_APPS_E2E=1` and may request macOS consent. See [testing](docs/TESTING.md)
-and [contributing](CONTRIBUTING.md).
+and [development setup](DEVSETUP.md).
